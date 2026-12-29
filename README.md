@@ -248,9 +248,13 @@ cp .env.example .env
 docker compose --env-file .env -f deploy/docker-compose.yml up --build -d
 ```
 
-如需在同机 Docker 内一并自托管 CPU/GPU 友好的 `qwen3-embedding:0.6b`（1024 维，约 640 MB，开箱支持语义召回），叠加 `deploy/docker-compose.embed.yml` 即可：
+如需在同机 Docker 内一并自托管 CPU 友好的 `Qwen3-Embedding-0.6B`（1024 维，基于轻量 `llama.cpp` 服务端，仅约 610 MB 模型文件），先下载官方 GGUF 权重至 `.runtime/models/`，再叠加 `deploy/docker-compose.embed.yml` 启动即可：
 
 ```bash
+mkdir -p .runtime/models
+curl -fL -o .runtime/models/Qwen3-Embedding-0.6B-Q8_0.gguf \
+  https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf
+
 docker compose --env-file .env \
   -f deploy/docker-compose.yml \
   -f deploy/docker-compose.embed.yml \

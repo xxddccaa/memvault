@@ -1,34 +1,39 @@
 services:
   embedding:
-    image: ollama/ollama:latest
+    image: ghcr.io/ggml-org/llama.cpp:server
     restart: unless-stopped
-    environment:
-      OLLAMA_KEEP_ALIVE: "24h"
-      OLLAMA_NUM_PARALLEL: "4"
-      MEMVAULT_EMBED_MODEL: ${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}
     volumes:
-      - memvault_ollama:/root/.ollama
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        ollama serve &
-        pid=$$!
-        until ollama list >/dev/null 2>&1; do sleep 1; done
-        if ! ollama list | awk 'NR>1 {print $$1}' | grep -Fxq "$${MEMVAULT_EMBED_MODEL}"; then
-          ollama pull "$${MEMVAULT_EMBED_MODEL}"
-        fi
-        wait "$$pid"
+      - ${MEMVAULT_EMBED_MODELS_DIR:-../.runtime/models}:/models:ro
+    command:
+      - --model
+      - /models/${MEMVAULT_EMBED_GGUF_FILE:-Qwen3-Embedding-0.6B-Q8_0.gguf}
+      - --alias
+      - ${MEMVAULT_EMBED_MODEL:-Qwen3-Embedding-0.6B}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --embeddings
+      - --pooling
+      - last
+      - --ctx-size
+      - "8192"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "2048"
+      - --threads
+      - "${MEMVAULT_EMBED_THREADS:-4}"
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "ollama list | awk 'NR>1 {print $$1}' | grep -Fxq \"$${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}\"",
+          "curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 || wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1",
         ]
       interval: 10s
       timeout: 5s
-      retries: 30
-      start_period: 20s
+      retries: 15
+      start_period: 10s
 
   memvault:
     depends_on:
@@ -37,9 +42,6 @@ services:
       embedding:
         condition: service_healthy
     environment:
-      MEMVAULT_EMBED_BASE_URL: http://embedding:11434/v1
-      MEMVAULT_EMBED_MODEL: ${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}
+      MEMVAULT_EMBED_BASE_URL: http://embedding:8080/v1
+      MEMVAULT_EMBED_MODEL: ${MEMVAULT_EMBED_MODEL:-Qwen3-Embedding-0.6B}
       MEMVAULT_EMBED_DIM: ${MEMVAULT_EMBED_DIM:-1024}
-
-volumes:
-  memvault_ollama:

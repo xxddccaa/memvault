@@ -1,9 +1,9 @@
 # Stage 1: build the React SPA
 FROM node:22-alpine AS frontend-builder
 WORKDIR /src/frontend
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
 COPY frontend/package.json frontend/pnpm-lock.yaml* ./
-RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
