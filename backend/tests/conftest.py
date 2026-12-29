@@ -111,8 +111,10 @@ async def _verify_live_test_connection(
         )
     if server_addr is not None:
         addr = ipaddress.ip_interface(server_addr).ip
-        if not addr.is_loopback:
-            raise RuntimeError("Refusing to touch non-loopback PostgreSQL server address")
+        # Port-forwarded local Docker containers (e.g. GitHub Actions postgres service)
+        # report their RFC1918 bridge address via inet_server_addr() even when reached on 127.0.0.1.
+        if not (addr.is_loopback or addr.is_private):
+            raise RuntimeError("Refusing to touch non-local PostgreSQL server address")
 
     ext_table = "pg_extension" if require_installed_extensions else "pg_available_extensions"
     ext_col = "extname" if require_installed_extensions else "name"
