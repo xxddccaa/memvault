@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-memvault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-memvault}
+    volumes:
+      - memvault_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-memvault} -d ${POSTGRES_DB:-memvault}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  memvault:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      MEMVAULT_SECRET_KEY: ${MEMVAULT_SECRET_KEY:?Set a unique MEMVAULT_SECRET_KEY (32+ chars) in .env}
+      # Never reuse local MEMVAULT_DATABASE_URL (127.0.0.1) inside the container; default to the
+      # compose postgres service unless MEMVAULT_DOCKER_DATABASE_URL is explicitly configured.
+      MEMVAULT_DATABASE_URL: ${MEMVAULT_DOCKER_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-memvault}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-memvault}}
+      MEMVAULT_HOST: 0.0.0.0
+      MEMVAULT_PORT: 8200
+      MEMVAULT_FRONTEND_DIST: /app/frontend/dist
+    # Dockerfile starts Uvicorn with --no-proxy-headers so MEMVAULT_TRUSTED_PROXIES (from ../.env)
+    # is the sole X-Forwarded-For trust config. Behind a reverse proxy, set it to the peer IP/CIDR
+    # this container actually sees (host Caddy -> Docker bridge gateway, e.g. 172.18.0.1; Caddy
+    # container -> its IP/CIDR on the shared Docker network — NOT 127.0.0.1). Leave empty if direct.
+    ports:
+      - "${MEMVAULT_BIND_ADDR:-127.0.0.1}:${MEMVAULT_PORT:-8200}:8200"
+
+volumes:
+  memvault_pgdata:

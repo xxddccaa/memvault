@@ -1,0 +1,45 @@
+services:
+  embedding:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "24h"
+      OLLAMA_NUM_PARALLEL: "4"
+      MEMVAULT_EMBED_MODEL: ${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}
+    volumes:
+      - memvault_ollama:/root/.ollama
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ollama serve &
+        pid=$$!
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        if ! ollama list | awk 'NR>1 {print $$1}' | grep -Fxq "$${MEMVAULT_EMBED_MODEL}"; then
+          ollama pull "$${MEMVAULT_EMBED_MODEL}"
+        fi
+        wait "$$pid"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "ollama list | awk 'NR>1 {print $$1}' | grep -Fxq \"$${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  memvault:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      embedding:
+        condition: service_healthy
+    environment:
+      MEMVAULT_EMBED_BASE_URL: http://embedding:11434/v1
+      MEMVAULT_EMBED_MODEL: ${MEMVAULT_EMBED_MODEL:-qwen3-embedding:0.6b}
+      MEMVAULT_EMBED_DIM: ${MEMVAULT_EMBED_DIM:-1024}
+
+volumes:
+  memvault_ollama:

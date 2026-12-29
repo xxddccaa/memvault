@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="20" viewBox="0 0 158 20" role="img" aria-label="Deploy: Docker · Caddy">
+  <title>Deploy: Docker · Caddy</title>
+  <clipPath id="r">
+    <rect width="158" height="20" rx="4" />
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="56" height="20" fill="#232e35" />
+    <rect x="56" width="102" height="20" fill="#00636b" />
+  </g>
+  <rect x="0.5" y="0.5" width="157" height="19" rx="3.5" fill="none" stroke="#8fa3ad" stroke-opacity="0.28" stroke-width="1" />
+  <g fill="#fafbfc" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="11" font-weight="500">
+    <text x="28" y="13.8">Deploy</text>
+    <text x="107" y="13.8">Docker · Caddy</text>
+  </g>
+</svg>

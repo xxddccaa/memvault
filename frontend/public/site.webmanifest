@@ -1,0 +1,22 @@
+{
+  "name": "MemVault · 多租户 Agent 记忆库",
+  "short_name": "MemVault",
+  "description": "多租户 Agent 长期记忆库：三路混合召回与 MCP Streamable HTTP 服务",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#00636b",
+  "background_color": "#fafbfc",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

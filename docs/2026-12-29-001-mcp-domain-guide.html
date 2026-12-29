@@ -1,0 +1,1640 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026-12-29-001 · MemVault MCP 领域模型与 Agent 使用手册</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Cstyle%3E.t%7Bfill:%2300636b%7D.r%7Bstroke:%2349bcc2;stroke-opacity:0%7D.f,.b%7Bstroke:%23fafbfc%7D.a%7Bfill:%23fafbfc%7D@media(prefers-color-scheme:dark)%7B.t%7Bfill:%23131719%7D.r%7Bstroke:%2349bcc2;stroke-opacity:.55%7D.f%7Bstroke:%2349bcc2%7D.b%7Bstroke:%23e9ecef%7D.a%7Bfill:%2349bcc2%7D%7D%3C/style%3E%3Crect class='t' width='32' height='32' rx='7'/%3E%3Crect class='r' x='.75' y='.75' width='30.5' height='30.5' rx='6.25' stroke-width='1.5'/%3E%3Cpath class='f' d='M15 25H10A3 3 0 0 1 7 22V10A3 3 0 0 1 10 7H22A3 3 0 0 1 25 10V14' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath class='b' d='M11 13H21M11 19H15.5' stroke-width='2.2' stroke-linecap='round'/%3E%3Cpolygon class='a' points='22.5,18.9 26.1,22.5 22.5,26.1 18.9,22.5'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: oklch(0.99 0.002 260);
+      --surface: oklch(1 0 0);
+      --muted: oklch(0.965 0.004 260);
+      --border: oklch(0.90 0.006 260);
+      --border-strong: oklch(0.82 0.01 260);
+      --fg: oklch(0.18 0.012 260);
+      --fg-secondary: oklch(0.38 0.012 260);
+      --fg-muted: oklch(0.52 0.01 260);
+      --accent: oklch(0.49 0.16 258);
+      --accent-soft: oklch(0.95 0.025 258);
+      --accent-border: oklch(0.84 0.06 258);
+      --ok: oklch(0.48 0.13 152);
+      --ok-soft: oklch(0.95 0.03 152);
+      --warn: oklch(0.54 0.14 68);
+      --warn-soft: oklch(0.96 0.035 75);
+      --danger: oklch(0.50 0.17 24);
+      --danger-soft: oklch(0.95 0.03 24);
+      --code-bg: oklch(0.96 0.005 260);
+      --shadow-sm: 0 1px 2px oklch(0.15 0.01 260 / 0.06);
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Inter", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --radius: 10px;
+    }
+
+    html[data-theme="dark"] {
+      --bg: oklch(0.145 0.008 260);
+      --surface: oklch(0.205 0.01 260);
+      --muted: oklch(0.265 0.012 260);
+      --border: oklch(1 0 0 / 10%);
+      --border-strong: oklch(1 0 0 / 18%);
+      --fg: oklch(0.93 0.006 260);
+      --fg-secondary: oklch(0.76 0.01 260);
+      --fg-muted: oklch(0.60 0.01 260);
+      --accent: oklch(0.68 0.14 258);
+      --accent-soft: oklch(0.30 0.06 258 / 0.45);
+      --accent-border: oklch(0.55 0.12 258 / 0.45);
+      --ok: oklch(0.72 0.13 152);
+      --ok-soft: oklch(0.28 0.06 152 / 0.45);
+      --warn: oklch(0.76 0.12 72);
+      --warn-soft: oklch(0.30 0.06 72 / 0.45);
+      --danger: oklch(0.70 0.15 24);
+      --danger-soft: oklch(0.29 0.07 24 / 0.45);
+      --code-bg: oklch(0.175 0.009 260);
+      --shadow-sm: 0 1px 3px oklch(0 0 0 / 0.35);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      color-scheme: light dark;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-wrap: pretty;
+    }
+
+    .layout {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 80px;
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 40px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+        padding: 16px 16px 64px;
+      }
+      .toc {
+        position: static !important;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 16px;
+      }
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in oklch, var(--bg) 88%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .doc-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      font-size: 13px;
+      color: var(--fg-secondary);
+    }
+
+    .doc-id {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      white-space: nowrap;
+    }
+
+    .doc-path {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm), inset 0 1px 0 oklch(1 0 0 / 0.12);
+      transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: var(--muted); }
+    .btn:active { transform: scale(0.97); }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .btn-accent {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .toc {
+      position: sticky;
+      top: 72px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .toc-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      padding: 0 8px 6px;
+    }
+
+    .toc a {
+      display: block;
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--fg-secondary);
+      text-decoration: none;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+
+    .toc a:hover {
+      background: var(--muted);
+      color: var(--fg);
+    }
+
+    main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 40px;
+    }
+
+    header.hero {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(24px, 3vw, 32px);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+      text-wrap: balance;
+    }
+
+    .lead {
+      margin: 0;
+      max-width: 68ch;
+      color: var(--fg-secondary);
+      font-size: 15px;
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 12px;
+      color: var(--fg-muted);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scroll-margin-top: 72px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 20px;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      font-weight: 650;
+      text-wrap: balance;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    p {
+      margin: 0;
+      max-width: 72ch;
+      color: var(--fg-secondary);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      color: var(--fg);
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--code-bg);
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--fg);
+    }
+
+    pre code {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font-size: inherit;
+    }
+
+    .panel {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13.5px;
+    }
+
+    th {
+      background: var(--muted);
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      color: var(--fg-secondary);
+      vertical-align: top;
+    }
+
+    tr:last-child td { border-bottom: 0; }
+    td strong { color: var(--fg); font-weight: 600; }
+
+    .seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+    }
+
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--fg-secondary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+
+    .seg button:hover { color: var(--fg); }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    .seg button[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 720px) {
+      .grid-2 { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--fg-secondary);
+    }
+
+    .pill-accent {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .pill-ok {
+      border-color: color-mix(in oklch, var(--ok) 30%, transparent);
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .pill-warn {
+      border-color: color-mix(in oklch, var(--warn) 32%, transparent);
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+
+    .pill-danger {
+      border-color: color-mix(in oklch, var(--danger) 32%, transparent);
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 120px minmax(0, 1fr);
+      gap: 8px 14px;
+      font-size: 13px;
+    }
+
+    .kv-list dt {
+      color: var(--fg-muted);
+      font-weight: 500;
+    }
+
+    .kv-list dd {
+      margin: 0;
+      color: var(--fg-secondary);
+      min-width: 0;
+    }
+
+    .diagram-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .diagram-box svg {
+      display: block;
+      width: 100%;
+      min-width: 640px;
+      height: auto;
+    }
+
+    .recall-diagram {
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+
+    .recall-diagram svg.recall-svg-desktop {
+      min-width: 0;
+      width: 100%;
+      height: auto;
+    }
+
+    .recall-flow-mobile {
+      display: none;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .rf-node {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .rf-node-muted {
+      background: var(--muted);
+    }
+
+    .rf-node-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .rf-node-ok {
+      background: var(--ok-soft);
+      border-color: color-mix(in oklch, var(--ok) 35%, transparent);
+    }
+
+    .rf-node-warn {
+      background: var(--warn-soft);
+      border-color: color-mix(in oklch, var(--warn) 38%, transparent);
+    }
+
+    .rf-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      line-height: 1.35;
+      color: var(--fg);
+      overflow-wrap: anywhere;
+    }
+
+    .rf-node-accent .rf-title { color: var(--accent); }
+    .rf-node-ok .rf-title { color: var(--ok); }
+    .rf-node-warn .rf-title { color: var(--warn); }
+
+    .rf-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--fg-secondary);
+      overflow-wrap: anywhere;
+    }
+
+    .rf-note {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--fg-secondary);
+      overflow-wrap: anywhere;
+    }
+
+    .rf-arrow {
+      display: flex;
+      justify-content: center;
+      padding: 4px 0;
+      color: var(--fg-muted);
+      font-size: 12px;
+      line-height: 1;
+    }
+
+    .rf-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .rf-stage {
+      border: 1px dashed var(--border-strong);
+      border-radius: 9px;
+      background: var(--bg);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .rf-stage-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      text-align: center;
+    }
+
+    .rf-pill {
+      align-self: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fg);
+      text-align: center;
+    }
+
+    @media (max-width: 720px) {
+      .recall-diagram {
+        padding: 12px;
+      }
+      .recall-diagram svg.recall-svg-desktop {
+        display: none;
+      }
+      .recall-flow-mobile {
+        display: flex;
+      }
+    }
+
+    .callout {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--muted);
+      padding: 14px 16px;
+      font-size: 13.5px;
+      color: var(--fg-secondary);
+    }
+
+    .callout strong { color: var(--fg); }
+
+    .rule-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .list-tight {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: var(--fg-secondary);
+      font-size: 13.5px;
+    }
+
+    .list-tight li strong { color: var(--fg); }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 136px minmax(0, 1fr) 68px;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--muted);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 220ms var(--ease-out);
+    }
+
+    .num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      color: var(--fg);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <div class="doc-meta">
+        <span class="doc-id">2026-12-29-001</span>
+        <span class="doc-path">docs/2026-12-29-001-mcp-domain-guide.html</span>
+      </div>
+      <button class="btn" id="themeToggle" type="button" aria-label="切换浅色或深色主题">切换主题</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <nav class="toc" aria-label="文档目录">
+      <div class="toc-title">文档目录</div>
+      <a href="#layer">1. MCP 三层领域注入</a>
+      <a href="#taxonomy">2. 领域分类与隔离模型</a>
+      <a href="#recall">3. 三路 RRF 与渐进披露</a>
+      <a href="#tools">4. 六大 MCP 原子工具</a>
+      <a href="#workflow">5. Agent 决策调用链</a>
+      <a href="#guardrails">6. 写入准入红线</a>
+      <a href="#rules">7. 客户端 Rule 模板</a>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <h1>MemVault MCP 领域模型与 Agent 使用手册</h1>
+        <p class="lead">
+          说明 MemVault 如何通过远程 Streamable HTTP MCP（<code>POST /mcp</code>）把记忆系统的归属域、分类法、混合召回与去重演化契约准确描述给大模型，使任意接入的 AI Agent 无需人工逐次教学即可稳定存取长期记忆。
+        </p>
+        <div class="meta-strip">
+          <span>文档编号: 2026-12-29-001</span>
+          <span>协议: MCP Stateless Streamable HTTP</span>
+          <span>源码: backend/app/mcp_server.py · schemas.py · memory_service.py</span>
+        </div>
+      </header>
+
+      <!-- 1. 三层领域注入 -->
+      <section id="layer">
+        <h2>1. MCP 如何把“记忆领域”传达给 AI（三层注入机制）</h2>
+        <p>
+          大模型刚连上一个新的 MCP Server 时对内部表结构和业务边界一无所知。MemVault 不依赖外部长篇提示词，而是利用 MCP 协议生命周期在三个节点逐层注入领域认知：
+        </p>
+
+        <div class="diagram-box" role="img" aria-label="MCP 三层领域注入架构图">
+          <svg viewBox="0 0 820 236" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Client Box -->
+            <rect x="8" y="48" width="166" height="140" rx="10" fill="var(--muted)" stroke="var(--border-strong)" />
+            <text x="91" y="82" text-anchor="middle" fill="var(--fg)" font-size="13" font-weight="650" font-family="var(--font-sans)">AI MCP Client</text>
+            <text x="91" y="106" text-anchor="middle" fill="var(--fg-secondary)" font-size="11.5" font-family="var(--font-mono)">Antigravity</text>
+            <text x="91" y="124" text-anchor="middle" fill="var(--fg-secondary)" font-size="11.5" font-family="var(--font-mono)">Claude Code</text>
+            <text x="91" y="142" text-anchor="middle" fill="var(--fg-secondary)" font-size="11.5" font-family="var(--font-mono)">Codex / Cursor</text>
+            <text x="91" y="168" text-anchor="middle" fill="var(--accent)" font-size="11" font-family="var(--font-mono)">Bearer mv_...</text>
+
+            <!-- Arrow to Auth -->
+            <path d="M174 118 H222" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="222,114 230,118 222,122" fill="var(--border-strong)" />
+
+            <!-- Auth Gate -->
+            <rect x="232" y="48" width="134" height="140" rx="10" fill="var(--surface)" stroke="var(--accent-border)" />
+            <text x="299" y="82" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">鉴权与租户隔离</text>
+            <text x="299" y="106" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-mono)">POST /mcp</text>
+            <text x="299" y="126" text-anchor="middle" fill="var(--fg-muted)" font-size="11" font-family="var(--font-sans)">SHA-256 校验 Token</text>
+            <text x="299" y="144" text-anchor="middle" fill="var(--fg-muted)" font-size="11" font-family="var(--font-sans)">派生 TenantContext</text>
+            <text x="299" y="166" text-anchor="middle" fill="var(--ok)" font-size="11" font-family="var(--font-mono)">user_id 不可伪造</text>
+
+            <!-- Arrows to 3 layers -->
+            <path d="M366 80 H412" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="412,76 420,80 412,84" fill="var(--border-strong)" />
+            <path d="M366 118 H412" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="412,114 420,118 412,122" fill="var(--border-strong)" />
+            <path d="M366 156 H412" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="412,152 420,156 412,160" fill="var(--border-strong)" />
+
+            <!-- Layer 1 -->
+            <rect x="422" y="16" width="388" height="60" rx="9" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="438" y="39" fill="var(--fg)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">Layer 1 · 握手期指令（initialize → instructions）</text>
+            <text x="438" y="60" fill="var(--fg-secondary)" font-size="11.5" font-family="var(--font-sans)">下发 6 条行为契约：短号 M-N、查词表、先召回、禁流水账、撞车替代</text>
+
+            <!-- Layer 2 -->
+            <rect x="422" y="88" width="388" height="60" rx="9" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="438" y="111" fill="var(--fg)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">Layer 2 · 极简原子工具面（tools/list JSON Schema）</text>
+            <text x="438" y="132" fill="var(--fg-secondary)" font-size="10.2" font-family="var(--font-mono)">list_memory_scopes_and_tags · recall_memories · get_memories · save/update/forget_memory</text>
+
+            <!-- Layer 3 -->
+            <rect x="422" y="160" width="388" height="60" rx="9" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="438" y="183" fill="var(--fg)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">Layer 3 · 运行期动态反馈（Response Hints &amp; Guard）</text>
+            <text x="438" y="204" fill="var(--fg-secondary)" font-size="11.5" font-family="var(--font-sans)">真实工程名/Top Tags、短号 M-N 与渐进披露标记、sim≥0.88 撞车引导</text>
+          </svg>
+        </div>
+
+        <div class="callout">
+          <strong>关键设计原则：</strong><code>user_id</code> 绝不作为任何 MCP 工具的参数暴露给模型，而是由 <code>BearerAuthMcpApp</code> 从 Bearer Token 哈希反查并绑定到异步 <code>ContextVar</code>。这样模型既不用操心多租户字段，也从根源杜绝越权读取他人记忆。
+        </div>
+      </section>
+
+      <!-- 2. 领域分类模型 -->
+      <section id="taxonomy">
+        <h2>2. 领域分类与隔离模型（2 个强约束 + 1 个受控标签集）</h2>
+        <p>
+          为兼顾“跨项目零串味”与“防止 Tag 无限漂移”，每条记忆按 <code>scope</code>、<code>category</code>、<code>tags</code> 三层建模。点选下方组合可直接预览服务端实际执行的过滤规则与真实样例：
+        </p>
+
+        <div class="panel">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <span style="font-size:12px;color:var(--fg-muted);font-weight:600;">归属域 Scope</span>
+              <div class="seg" role="tablist" aria-label="归属域示例切换" id="scopeTabs">
+                <button type="button" role="tab" aria-selected="true" data-scope="project:acme-web">project:acme-web</button>
+                <button type="button" role="tab" aria-selected="false" data-scope="project:billing-api">project:billing-api</button>
+                <button type="button" role="tab" aria-selected="false" data-scope="global">global</button>
+              </div>
+            </div>
+            <span class="pill pill-accent" id="scopeRuleBadge">SQL: scope IN ('project:acme-web', 'global')</span>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <h3 style="margin-bottom:8px;">服务端隔离与加权语义</h3>
+              <dl class="kv-list" id="scopeDetails"></dl>
+            </div>
+            <div>
+              <h3 style="margin-bottom:8px;">典型入库载荷</h3>
+              <pre><code id="scopeExample"></code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category（6 枚举强约束）</th>
+                <th>领域含义</th>
+                <th>典型记录内容</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>preference</code></td>
+                <td>个人偏好与工作习惯</td>
+                <td>输出风格要求、模型选型偏好、通用 HTTP 代理 <code>7890</code> / 回环直连规则</td>
+              </tr>
+              <tr>
+                <td><code>decision</code></td>
+                <td>架构拍板与取舍结论</td>
+                <td>放弃 <code>iframe srcdoc</code>，采用独立沙箱 + SHA-256 哈希 CSP 与不可变缓存</td>
+              </tr>
+              <tr>
+                <td><code>pitfall</code></td>
+                <td>踩坑根因与避坑铁律</td>
+                <td><code>zh_CN.UTF-8</code> 下 git 中文输出破坏 worktree 忙碌检测，必须 <code>LC_ALL=C</code></td>
+              </tr>
+              <tr>
+                <td><code>architecture</code></td>
+                <td>系统拓扑与模块契约</td>
+                <td>单 PG 集成 <code>pgvector</code>+<code>pg_trgm</code> 方案、前后端接口边界与鉴权分层</td>
+              </tr>
+              <tr>
+                <td><code>workflow</code></td>
+                <td>操作流程与运维 Runbook</td>
+                <td>双阶段发布顺序（先数据库迁移再滚动应用）、后台 Worker 升级必带环境变量</td>
+              </tr>
+              <tr>
+                <td><code>fact</code></td>
+                <td>长期稳定参考事实</td>
+                <td>通用内网服务端口拓扑、OpenAI 兼容 Embedding 端口 <code>8000</code> 与 <code>1024</code> 维规格</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <h3><code>tags</code> 规范化与防漂移</h3>
+            <ul class="list-tight">
+              <li>每条记忆 <code>0–8</code> 个标签，服务端统一去前导 <code>#</code>、转小写、空白转 <code>-</code>、去重（单标签 1–48 字符）。</li>
+              <li><code>recall_memories</code> 默认 <code>strict_tags=false</code>，标签作<strong>软加分项</strong>而非硬过滤，防止拼写/同义词差异导致 0 命中。</li>
+              <li><code>list_memory_scopes_and_tags</code> 暴露用户真实高频 Top 25 标签，引导模型优先复用既有词表。</li>
+            </ul>
+          </div>
+          <div class="panel">
+            <h3>生命周期与版本演化</h3>
+            <ul class="list-tight">
+              <li><code>active</code>：参与默认混合召回。</li>
+              <li><code>superseded</code>：通过 <code>save_memory(..., supersedes_id)</code> 原子替换旧结论（兼容短号 <code>M-1</code> 与规范 <code>mem_...</code>），退出默认召回但保留演化链。</li>
+              <li><code>archived</code>：通过 <code>forget_memory(id, reason)</code> 软归档，退出默认召回，可在 Web 台一键恢复。</li>
+              <li>每次写入/修改自动落盘 <code>memory_revisions</code> 递增版本号，支持误改回滚；每条记忆拥有每用户递增短号 <code>M-1</code>（优先用于复述与传参，内部外键仍使用 <code>mem_...</code>）。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 三路 RRF 与渐进披露 -->
+      <section id="recall">
+        <h2>3. 三路 RRF 混合召回与渐进式披露</h2>
+        <p>
+          调用 <code>recall_memories</code> 时，模型无需手动判断“走标签还是走向量”。非空 <code>query</code> 会先等待 Embedding，再由单条 SQL 在 PostgreSQL 内同时计算余弦相似度与词面分数，并在 Python 中完成排名、RRF（<code>k = 60</code>）融合与渐进式披露（空 <code>query</code> 则走浏览排序，不调用 Embedding）：
+        </p>
+
+        <div class="diagram-box recall-diagram" role="region" aria-label="MemVault 混合召回与优雅降级流程图">
+          <svg class="recall-svg-desktop" viewBox="0 0 820 606" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="recallFlowTitle recallFlowDesc">
+            <title id="recallFlowTitle">recall 混合召回与渐进式披露流程</title>
+            <desc id="recallFlowDesc">展示从 recall 请求进入、租户与 Scope 过滤、先等待 Embedding（含不可用优雅降级）、单条 SQL 计算语义余弦分与 pg_trgm 词面分、Python 排名与 RRF 融合加权到渐进式披露输出的真实执行路径。</desc>
+            <defs>
+              <marker id="rf-arrow-border" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--fg-secondary)" />
+              </marker>
+              <marker id="rf-arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--accent)" />
+              </marker>
+              <marker id="rf-arrow-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--ok)" />
+              </marker>
+              <marker id="rf-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--warn)" />
+              </marker>
+            </defs>
+
+            <!-- Tier 1: Entry -->
+            <rect x="190" y="12" width="440" height="48" rx="10" fill="var(--muted)" stroke="var(--border)" stroke-width="1.4" />
+            <text x="410" y="32" text-anchor="middle" fill="var(--fg)" font-size="12.5" font-weight="650" font-family="var(--font-mono)">recall_memories(query, scope, tags, ...)</text>
+            <text x="410" y="49" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-sans)">请求进入 · 规范化参数（空 query 直接走浏览排序，不调 Embedding）</text>
+
+            <path d="M410 60 V76" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#rf-arrow-accent)" />
+
+            <!-- Tier 2: Hard Isolation -->
+            <rect x="134" y="80" width="552" height="48" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5" />
+            <text x="410" y="100" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">1. 构造租户 user_id + Scope 过滤条件</text>
+            <text x="410" y="118" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-mono)">status = 'active' · project:&lt;slug&gt; + global · 可选 category / strict_tags</text>
+
+            <path d="M410 128 V146" stroke="var(--fg-secondary)" stroke-width="1.4" marker-end="url(#rf-arrow-border)" />
+
+            <!-- Tier 3: Wait for Embedding first -->
+            <rect x="24" y="150" width="772" height="90" rx="10" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="5 4" />
+            <text x="410" y="166" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-weight="600" font-family="var(--font-sans)">2. 先等待 Embedding 返回（串行前置，非并行查索引）</text>
+
+            <polygon points="164,173 250,202 164,231 78,202" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.4" />
+            <text x="164" y="198" text-anchor="middle" fill="var(--fg)" font-size="11" font-weight="600" font-family="var(--font-mono)">await embed_text</text>
+            <text x="164" y="214" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="650" font-family="var(--font-sans)">是否可用？</text>
+
+            <path d="M250 192 H346" stroke="var(--ok)" stroke-width="1.5" marker-end="url(#rf-arrow-ok)" />
+            <text x="298" y="185" text-anchor="middle" fill="var(--ok)" font-size="10.5" font-weight="650" font-family="var(--font-sans)">可用</text>
+            <rect x="350" y="172" width="424" height="28" rx="7" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.2" />
+            <text x="562" y="190" text-anchor="middle" fill="var(--ok)" font-size="11" font-weight="600" font-family="var(--font-mono)">query_vec 非空 · embedding_used = true</text>
+
+            <path d="M250 212 H346" stroke="var(--warn)" stroke-width="1.5" marker-end="url(#rf-arrow-warn)" />
+            <text x="298" y="226" text-anchor="middle" fill="var(--warn)" font-size="10" font-weight="650" font-family="var(--font-sans)">不可达 / 未配置</text>
+            <rect x="350" y="205" width="424" height="28" rx="7" fill="var(--warn-soft)" stroke="var(--warn)" stroke-width="1.2" />
+            <text x="562" y="223" text-anchor="middle" fill="var(--warn)" font-size="11" font-weight="600" font-family="var(--font-mono)">query_vec = None · embedding_used = false（优雅降级，不阻塞）</text>
+
+            <path d="M410 240 V258" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#rf-arrow-accent)" />
+
+            <!-- Tier 4: Single SQL scoring -->
+            <rect x="24" y="262" width="772" height="104" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5" />
+            <text x="410" y="282" text-anchor="middle" fill="var(--accent)" font-size="12" font-weight="650" font-family="var(--font-sans)">3. 单条 SQL 计算两种分数（SELECT Memory, semantic_expr, keyword_expr WHERE *filters）</text>
+
+            <rect x="42" y="294" width="356" height="58" rx="8" fill="var(--muted)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="220" y="314" text-anchor="middle" fill="var(--fg)" font-size="11.5" font-weight="650" font-family="var(--font-sans)">语义余弦打分（query_vec 非空时计算）</text>
+            <text x="220" y="331" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">1.0 - (embedding &lt;=&gt; query_vec)</text>
+            <text x="220" y="346" text-anchor="middle" fill="var(--fg-muted)" font-size="10" font-family="var(--font-sans)">表已建 HNSW 索引；当前在线 SQL 直接算余弦分</text>
+
+            <rect x="422" y="294" width="356" height="58" rx="8" fill="var(--muted)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="600" y="314" text-anchor="middle" fill="var(--fg)" font-size="11.5" font-weight="650" font-family="var(--font-sans)">词面三元组打分（pg_trgm + ILIKE）</text>
+            <text x="600" y="331" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">similarity / word_similarity / ILIKE</text>
+            <text x="600" y="346" text-anchor="middle" fill="var(--fg-muted)" font-size="10" font-family="var(--font-sans)">表已建 pg_trgm 与 tags GIN 索引；单 SQL 返回</text>
+
+            <path d="M410 366 V384" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#rf-arrow-accent)" />
+
+            <!-- Tier 5: Python Ranking & RRF Fusion -->
+            <rect x="24" y="388" width="772" height="72" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5" />
+            <text x="410" y="409" text-anchor="middle" fill="var(--fg)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">4. Python 排名、Tag 补偿与 RRF 融合 (k = 60)</text>
+            <text x="410" y="429" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">tag 子串命中则 kw +0.25 · 分别排 semantic_rank / keyword_rank（过滤双未命中且无 tag 重叠）</text>
+            <text x="410" y="447" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">1.0/(60+r_sem) + 0.9/(60+r_kw) + (0.35·tag + scope + pinned + 0.08·recency)/60</text>
+
+            <!-- Connector Tier 5 -> Tier 6 -->
+            <path d="M410 460 V474" stroke="var(--fg-secondary)" stroke-width="1.4" />
+            <rect x="282" y="474" width="256" height="22" rx="11" fill="var(--muted)" stroke="var(--border)" stroke-width="1.1" />
+            <text x="410" y="489" text-anchor="middle" fill="var(--fg)" font-size="11" font-weight="600" font-family="var(--font-sans)">5. 渐进式披露输出（limit=8，full=3）</text>
+
+            <path d="M410 496 V506 H214 V516" stroke="var(--ok)" stroke-width="1.4" stroke-linejoin="round" marker-end="url(#rf-arrow-ok)" />
+            <path d="M410 506 H606 V516" stroke="var(--fg-secondary)" stroke-width="1.4" stroke-linejoin="round" marker-end="url(#rf-arrow-border)" />
+
+            <!-- Tier 6: Output Cards -->
+            <rect x="24" y="520" width="380" height="48" rx="8" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.3" />
+            <text x="214" y="540" text-anchor="middle" fill="var(--ok)" font-size="11.5" font-weight="650" font-family="var(--font-sans)">Top 1–3 · 保留元数据 + 完整 Markdown 正文</text>
+            <text x="214" y="557" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">content_included: true · content: "..."</text>
+
+            <rect x="416" y="520" width="380" height="48" rx="8" fill="var(--muted)" stroke="var(--border)" stroke-width="1.3" />
+            <text x="606" y="540" text-anchor="middle" fill="var(--fg)" font-size="11.5" font-weight="650" font-family="var(--font-sans)">#4–8 · 保留元数据，省略正文</text>
+            <text x="606" y="557" text-anchor="middle" fill="var(--fg-secondary)" font-size="10.5" font-family="var(--font-mono)">content_included: false · content: null</text>
+
+            <text x="410" y="590" text-anchor="middle" fill="var(--fg-muted)" font-size="10.5" font-family="var(--font-mono)">全部条目均保留 id、ref(M-N)、scope、category、title、tags、pinned、updated_at、score · 尾部按需 get_memories(ids)</text>
+          </svg>
+
+          <!-- Mobile vertical flow (<= 720px, zero horizontal overflow) -->
+          <div class="recall-flow-mobile" aria-label="recall_memories 混合召回与渐进式披露流程（窄屏纵向视图）">
+            <div class="rf-node rf-node-muted">
+              <div class="rf-title">recall_memories(query, scope, tags, ...)</div>
+              <div class="rf-note">请求进入 · 规范化参数（空 query 直接走浏览排序，不调用 Embedding）</div>
+            </div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-node rf-node-accent">
+              <div class="rf-title">1. 构造租户 user_id + Scope 过滤条件</div>
+              <div class="rf-meta">status = 'active' · project:&lt;slug&gt; + global · 可选 category / strict_tags</div>
+            </div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-stage">
+              <div class="rf-stage-label">2. 先等待 Embedding 返回（串行前置）</div>
+              <div class="rf-node">
+                <div class="rf-title">await embed_text(query) 是否可用？</div>
+              </div>
+              <div class="rf-split">
+                <div class="rf-node rf-node-ok">
+                  <div class="rf-title">可用 → query_vec 非空</div>
+                  <div class="rf-meta">embedding_used = true</div>
+                </div>
+                <div class="rf-node rf-node-warn">
+                  <div class="rf-title">不可达 / 未配置 → 优雅降级</div>
+                  <div class="rf-meta">query_vec = None · embedding_used = false，不阻塞</div>
+                </div>
+              </div>
+            </div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-stage">
+              <div class="rf-stage-label">3. 单条 SQL 计算双路分数</div>
+              <div class="rf-meta" style="text-align:center;">SELECT Memory, semantic_expr, keyword_expr WHERE *filters</div>
+              <div class="rf-split">
+                <div class="rf-node">
+                  <div class="rf-title">语义余弦打分（query_vec 非空）</div>
+                  <div class="rf-meta">1.0 - (embedding &lt;=&gt; query_vec)</div>
+                  <div class="rf-note">表已建 HNSW 索引；当前在线 SQL 直接算余弦分</div>
+                </div>
+                <div class="rf-node">
+                  <div class="rf-title">词面三元组打分（pg_trgm + ILIKE）</div>
+                  <div class="rf-meta">similarity / word_similarity / ILIKE</div>
+                  <div class="rf-note">表已建 pg_trgm 与 tags GIN 索引；单 SQL 返回</div>
+                </div>
+              </div>
+            </div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-node rf-node-accent">
+              <div class="rf-title">4. Python 排名、Tag 补偿与 RRF 融合 (k = 60)</div>
+              <div class="rf-note">tag 子串命中则 <code>kw +0.25</code>；分别排序生成 <code>semantic_rank</code> / <code>keyword_rank</code>，过滤双未命中且无 tag 重叠的行。</div>
+              <div class="rf-meta">1.0/(60+r_sem) + 0.9/(60+r_kw) + (0.35·tag + scope + pinned + 0.08·recency)/60</div>
+            </div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-pill">5. 渐进式披露输出（limit=8，full=3）</div>
+            <div class="rf-arrow" aria-hidden="true">↓</div>
+
+            <div class="rf-split">
+              <div class="rf-node rf-node-ok">
+                <div class="rf-title">Top 1–3 · 保留元数据 + 完整 Markdown 正文</div>
+                <div class="rf-meta">content_included: true · content: "..."</div>
+              </div>
+              <div class="rf-node rf-node-muted">
+                <div class="rf-title">#4–8 · 保留元数据，省略正文</div>
+                <div class="rf-meta">content_included: false · content: null</div>
+              </div>
+            </div>
+            <div class="rf-note" style="margin-top:8px;text-align:center;">
+              全部条目均保留 <code>id</code>、<code>ref</code>、<code>scope</code>、<code>category</code>、<code>title</code>、<code>tags</code>、<code>pinned</code>、<code>updated_at</code>、<code>score</code>；尾部按需 <code>get_memories(ids)</code> 拉取正文。
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <h3>融合信号权重拆解</h3>
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div class="bar-row">
+                <span>语义余弦分 (pgvector)</span>
+                <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+                <span class="num">w = 1.00</span>
+              </div>
+              <div class="bar-row">
+                <span>词面三元组 (pg_trgm)</span>
+                <div class="bar-track"><div class="bar-fill" style="width:90%"></div></div>
+                <span class="num">w = 0.90</span>
+              </div>
+              <div class="bar-row">
+                <span>同工程 Scope 加成</span>
+                <div class="bar-track"><div class="bar-fill" style="width:35%"></div></div>
+                <span class="num">+0.15</span>
+              </div>
+              <div class="bar-row">
+                <span>Tag 重叠 + 时效</span>
+                <div class="bar-track"><div class="bar-fill" style="width:28%"></div></div>
+                <span class="num">0.35/0.08</span>
+              </div>
+              <div class="bar-row">
+                <span>置顶 Pinned 保底</span>
+                <div class="bar-track"><div class="bar-fill" style="width:15%"></div></div>
+                <span class="num">+0.05</span>
+              </div>
+            </div>
+            <p style="font-size:13px;">
+              <strong>已有索引 vs. 实际打分路径：</strong><code>memories</code> 表建有 <code>pgvector</code> HNSW、<code>pg_trgm</code> GIN 与 <code>tags</code> GIN 索引；但在线召回并非并行查 HNSW 索引，而是先 <code>await embed_text(query)</code>，再以<strong>单条 SQL</strong> 计算余弦相似度（<code>1 - (embedding &lt;=&gt; q)</code>）与词面分，最后在 Python 内补算 Tag 命中（<code>+0.25</code>）、分别排序并做 RRF（<code>k=60</code>）融合（上述加权项均 <code>/ 60</code>）。
+            </p>
+            <p style="font-size:13px;">
+              <strong>故障优雅降级：</strong>当 Embedding 接口不可达时，写入仍成功（<code>embedding_status="deferred"</code>），召回置 <code>query_vec = None</code>（<code>embedding_used = false</code>），自动只按词面与标签/作用域评分，绝不阻塞 AI。
+            </p>
+          </div>
+
+          <div class="panel">
+            <div class="rule-head">
+              <h3>渐进式披露返回对比</h3>
+              <div class="seg" role="tablist" aria-label="披露层级切换" id="disclosureTabs">
+                <button type="button" role="tab" aria-selected="true" data-mode="top3">Top 1–3（含全文）</button>
+                <button type="button" role="tab" aria-selected="false" data-mode="tail">#4–8（保留元数据，省略正文）</button>
+              </div>
+            </div>
+            <pre><code id="disclosurePreview"></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 六大 MCP 原子工具 -->
+      <section id="tools">
+        <h2>4. 六大 MCP 原子工具契约速查</h2>
+        <p>
+          工具面严格收敛在 6 个单一职责动词，避免 20+ 工具导致的 LLM 选型退化。点击任一工具查看其真实签名、典型调用参数与返回值：
+        </p>
+
+        <div class="panel">
+          <div class="seg" role="tablist" aria-label="MCP 工具切换" id="toolTabs">
+            <button type="button" role="tab" aria-selected="true" data-tool="list_memory_scopes_and_tags">list_memory_scopes_and_tags</button>
+            <button type="button" role="tab" aria-selected="false" data-tool="recall_memories">recall_memories</button>
+            <button type="button" role="tab" aria-selected="false" data-tool="get_memories">get_memories</button>
+            <button type="button" role="tab" aria-selected="false" data-tool="save_memory">save_memory</button>
+            <button type="button" role="tab" aria-selected="false" data-tool="update_memory">update_memory</button>
+            <button type="button" role="tab" aria-selected="false" data-tool="forget_memory">forget_memory</button>
+          </div>
+
+          <div id="toolHeader" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;"></div>
+
+          <div class="grid-2">
+            <div>
+              <h3 style="margin-bottom:8px;">工具签名与调用时机</h3>
+              <dl class="kv-list" id="toolMeta"></dl>
+            </div>
+            <div>
+              <h3 style="margin-bottom:8px;">典型 JSON 交互样例</h3>
+              <pre><code id="toolExample"></code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Agent 决策调用链 -->
+      <section id="workflow">
+        <h2>5. AI Agent 标准决策调用链</h2>
+        <p>
+          读路径追求低噪声、省 Token；写路径通过 <code>duplicate_suspected</code> 护栏阻止新旧规则在库里互相打架：
+        </p>
+
+        <div class="diagram-box" role="img" aria-label="Agent 读写记忆标准流程图">
+          <svg viewBox="0 0 820 278" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Read Path Row -->
+            <text x="12" y="24" fill="var(--accent)" font-size="12" font-weight="650" font-family="var(--font-sans)">读路径（回答前召回）</text>
+
+            <rect x="12" y="36" width="186" height="62" rx="8" fill="var(--muted)" stroke="var(--border-strong)" />
+            <text x="105" y="61" text-anchor="middle" fill="var(--fg)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">list_memory_scopes_and_tags()</text>
+            <text x="105" y="81" text-anchor="middle" fill="var(--fg-muted)" font-size="11" font-family="var(--font-sans)">不确定工程名/标签时查一次</text>
+
+            <path d="M198 67 H222" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="222,63 230,67 222,71" fill="var(--border-strong)" />
+
+            <rect x="232" y="36" width="286" height="62" rx="8" fill="var(--surface)" stroke="var(--accent-border)" />
+            <text x="375" y="61" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="600" font-family="var(--font-mono)">recall_memories(query, scope, include_global)</text>
+            <text x="375" y="81" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-sans)">Top 3 吐全文 · #4–8 仅标题元数据</text>
+
+            <path d="M518 67 H542" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="542,63 550,67 542,71" fill="var(--border-strong)" />
+
+            <rect x="552" y="36" width="256" height="62" rx="8" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="680" y="61" text-anchor="middle" fill="var(--fg)" font-size="11.5" font-weight="600" font-family="var(--font-mono)">get_memories(ids=["M-1"])</text>
+            <text x="680" y="81" text-anchor="middle" fill="var(--fg-muted)" font-size="11" font-family="var(--font-sans)">按需展开正文（兼容 mem_...）与演化链</text>
+
+            <!-- Divider -->
+            <line x1="12" y1="122" x2="808" y2="122" stroke="var(--border)" stroke-dasharray="4 4" />
+
+            <!-- Write Path Row -->
+            <text x="12" y="148" fill="var(--ok)" font-size="12" font-weight="650" font-family="var(--font-sans)">写路径（沉淀知识与撞车治理）</text>
+
+            <rect x="12" y="162" width="224" height="84" rx="8" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="124" y="187" text-anchor="middle" fill="var(--fg)" font-size="11.5" font-weight="600" font-family="var(--font-mono)">save_memory(scope, category, ...)</text>
+            <text x="124" y="207" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-sans)">写前自动计算同域余弦相似度</text>
+            <text x="124" y="226" text-anchor="middle" fill="var(--fg-muted)" font-size="11" font-family="var(--font-mono)">threshold: sim ≥ 0.88</text>
+
+            <!-- Branch OK -->
+            <path d="M236 184 H304" stroke="var(--ok)" stroke-width="1.5" />
+            <polygon points="304,180 312,184 304,188" fill="var(--ok)" />
+            <rect x="314" y="158" width="210" height="48" rx="8" fill="var(--ok-soft)" stroke="var(--ok)" stroke-opacity="0.35" />
+            <text x="419" y="179" text-anchor="middle" fill="var(--ok)" font-size="11.5" font-weight="650" font-family="var(--font-mono)">status = "created"</text>
+            <text x="419" y="196" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-sans)">直接落库 + 写入版本 v1</text>
+
+            <!-- Branch Dup -->
+            <path d="M236 226 H304" stroke="var(--warn)" stroke-width="1.5" />
+            <polygon points="304,222 312,226 304,230" fill="var(--warn)" />
+            <rect x="314" y="214" width="210" height="50" rx="8" fill="var(--warn-soft)" stroke="var(--warn)" stroke-opacity="0.35" />
+            <text x="419" y="235" text-anchor="middle" fill="var(--warn)" font-size="11.5" font-weight="650" font-family="var(--font-mono)">duplicate_suspected</text>
+            <text x="419" y="253" text-anchor="middle" fill="var(--fg-secondary)" font-size="11" font-family="var(--font-sans)">拦截重复并返回相似记忆 ID</text>
+
+            <!-- Resolution options -->
+            <path d="M524 239 H556" stroke="var(--border-strong)" stroke-width="1.5" />
+            <polygon points="556,235 564,239 556,243" fill="var(--border-strong)" />
+            <rect x="566" y="158" width="242" height="106" rx="8" fill="var(--muted)" stroke="var(--border-strong)" />
+            <text x="580" y="182" fill="var(--fg)" font-size="11.5" font-weight="650" font-family="var(--font-sans)">模型按语义三选一收口：</text>
+            <text x="580" y="204" fill="var(--fg-secondary)" font-size="10.8" font-family="var(--font-mono)">1. update_memory(id="M-1")</text>
+            <text x="580" y="224" fill="var(--fg-secondary)" font-size="10.8" font-family="var(--font-mono)">2. save_memory(supersedes_id="M-1")</text>
+            <text x="580" y="244" fill="var(--fg-secondary)" font-size="10.8" font-family="var(--font-mono)">3. save_memory(force=true)</text>
+          </svg>
+        </div>
+      </section>
+
+      <!-- 6. 写入准入红线 -->
+      <section id="guardrails">
+        <h2>6. 写入准入红线（防止记忆库退化为日志垃圾场）</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>应该写入（高信噪比长期资产）</th>
+                <th>严禁写入（噪音与高危信息）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="pill pill-ok">保留</span> 用户明确强调的偏好、工作习惯与红线约束</td>
+                <td><span class="pill pill-danger">禁止</span> 寒暄、一次性临时问答、原始终端长日志</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill-ok">保留</span> 经实证的架构拍板及“为什么放弃 B 方案”的根因</td>
+                <td><span class="pill pill-danger">禁止</span> 进行中的临时进度（“刚改完第 2 个文件”）</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill-ok">保留</span> 耗费时间定位的隐蔽 Bug 根因与防复发铁律</td>
+                <td><span class="pill pill-danger">禁止</span> 任意明文密码、API Key、Bearer Token、<code>DATABASE_URL</code></td>
+              </tr>
+              <tr>
+                <td><span class="pill pill-ok">保留</span> 跨机器/跨会话稳定的端口、路径、服务拓扑</td>
+                <td><span class="pill pill-danger">禁止</span> 可直接从当前仓库 <code>package.json</code> / 源码秒查到的易变细节</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 7. 客户端 Rule 模板 -->
+      <section id="rules">
+        <div class="rule-head">
+          <h2>7. 客户端全局 Rule 强化模板</h2>
+          <button class="btn btn-accent" id="copyRuleBtn" type="button">复制 Rule 模板</button>
+        </div>
+        <p>
+          部分 MCP 客户端在会话开始时偏保守，未必仅凭握手 <code>instructions</code> 就主动调用工具。建议将以下 4 行规则追加到 Antigravity / Claude Code / Codex / Cursor 的全局用户规则中：
+        </p>
+        <pre><code id="ruleTemplate">## MemVault 长期记忆约定
+- 每条记忆提供短号 `ref`（如 `M-1`）与规范 `id`（`mem_...`）；复述和传参优先使用短号 `M-1`，服务端同时兼容 `mem_...`。
+- 涉及用户长期偏好、跨机环境约定、历史架构决策或已知项目（`project:&lt;slug&gt;`）踩坑时，先调 `agent_memory.recall_memories(scope="project:&lt;slug&gt;", include_global=true)` 检索，不确定项目名先调 `list_memory_scopes_and_tags`。
+- 当用户明确说“记住…”或达成可长期复用的架构拍板/根因避坑结论时，主动调 `agent_memory.save_memory` 沉淀（严禁写入临时流水账或任何密钥/Token）。
+- 遇到 `duplicate_suspected` 时优先调用 `update_memory` 或传入 `supersedes_id`（优先短号）替代旧记忆，避免库内新旧规则冲突。
+- 发现记忆过时或被推翻时，及时调用 `update_memory` 或 `forget_memory` 保持记忆库干净。</code></pre>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Theme initialization & toggle
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('themeToggle');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const savedTheme = localStorage.getItem('memvault-doc-theme');
+      const applyTheme = (mode) => {
+        root.setAttribute('data-theme', mode);
+        themeBtn.textContent = mode === 'dark' ? '切至浅色' : '切至深色';
+      };
+      applyTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
+      themeBtn.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('memvault-doc-theme', next);
+        applyTheme(next);
+      });
+
+      // Interactive Scope Explorer
+      const scopeData = {
+        'project:acme-web': {
+          sql: "SQL: scope IN ('project:acme-web', 'global')",
+          details: [
+            ['隔离边界', '只扫描 project:acme-web 与 global，100% 屏蔽 project:billing-api 等无关业务域'],
+            ['同域加权', '命中 project:acme-web 叠加 +0.15 同域分，优先于通用记忆排前'],
+            ['适用场景', '在 Acme Web 仓库开发、排查前端渲染/CSP 或复盘界面规范时']
+          ],
+          example: JSON.stringify({
+            scope: 'project:acme-web',
+            category: 'decision',
+            title: 'Acme Web 前端预览沙箱采用独立域 + SHA-256 哈希 CSP 与不可变缓存',
+            content: '浏览器实测 iframe srcdoc 会继承父页面严格 CSP 导致脚本被拦截，改为独立沙箱子域 + ?v=hash 强缓存。',
+            tags: ['acme-web', 'csp', 'iframe', 'sandbox']
+          }, null, 2)
+        },
+        'project:billing-api': {
+          sql: "SQL: scope IN ('project:billing-api', 'global')",
+          details: [
+            ['隔离边界', '只扫描 project:billing-api 与 global，屏蔽无关前端或工具仓库'],
+            ['同域加权', '命中 project:billing-api 叠加 +0.15 同域分，精确命中历史踩坑'],
+            ['适用场景', '维护计费后端 API、排查数据库连接池耗尽或异步任务超时时']
+          ],
+          example: JSON.stringify({
+            scope: 'project:billing-api',
+            category: 'pitfall',
+            title: '高并发结算需显式设置连接池 timeout 与回收周期，避免连接泄漏',
+            content: '未配置 pool_recycle 与 statement_timeout 时，慢查询会拖垮结算 API 池；统一限制 pool_size=20 并开启超时熔断。',
+            tags: ['billing-api', 'postgres', 'pool', 'timeout']
+          }, null, 2)
+        },
+        'global': {
+          sql: "SQL: scope = 'global'",
+          details: [
+            ['隔离边界', '仅检索跨项目通用记忆，不引入单仓库实现细节'],
+            ['置顶保底', 'pinned=true 叠加 +0.05，并直接出现在 list_memory_scopes_and_tags.pinned 清单中'],
+            ['适用场景', '纯通用对话、跨机网络代理规范、个人编码与沟通偏好']
+          ],
+          example: JSON.stringify({
+            scope: 'global',
+            category: 'preference',
+            title: '开发环境外部访问统一走 7890 代理，localhost 与 127.0.0.1 必须直连',
+            content: '外部依赖下载走 http://127.0.0.1:7890；本地回环服务必须配 NO_PROXY=localhost,127.0.0.1。',
+            tags: ['proxy', 'dev-env', 'network'],
+            pinned: true
+          }, null, 2)
+        }
+      };
+
+      const renderScope = (key) => {
+        const d = scopeData[key];
+        document.getElementById('scopeRuleBadge').textContent = d.sql;
+        const dl = document.getElementById('scopeDetails');
+        dl.innerHTML = '';
+        d.details.forEach(([k, v]) => {
+          const dt = document.createElement('dt');
+          dt.textContent = k;
+          const dd = document.createElement('dd');
+          dd.textContent = v;
+          dl.append(dt, dd);
+        });
+        document.getElementById('scopeExample').textContent = d.example;
+      };
+
+      document.getElementById('scopeTabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-scope]');
+        if (!btn) return;
+        document.querySelectorAll('#scopeTabs button').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+        renderScope(btn.dataset.scope);
+      });
+      renderScope('project:acme-web');
+
+      // Progressive Disclosure Switcher
+      const disclosureSamples = {
+        top3: JSON.stringify({
+          id: 'mem_cby2e2nq32',
+          ref: 'M-2',
+          scope: 'project:acme-web',
+          category: 'decision',
+          title: 'Acme Web 前端预览沙箱采用独立域 + SHA-256 哈希 CSP',
+          tags: ['acme-web', 'csp', 'sandbox'],
+          pinned: false,
+          updated_at: '2026-12-29T02:15:00+00:00',
+          score: 0.035,
+          content_included: true,
+          content: '实测 iframe srcdoc 会继承父页面严格 CSP 导致脚本拦截，因此改用独立沙箱子域 + 确定性 SHA-256 哈希 + ?v=hash 不可变缓存。'
+        }, null, 2),
+        tail: JSON.stringify({
+          id: 'mem_9k4p2m7x1q',
+          ref: 'M-1',
+          scope: 'global',
+          category: 'preference',
+          title: '开发环境外部访问统一走 7890 代理，本地回环直连',
+          tags: ['proxy', 'dev-env', 'network'],
+          pinned: false,
+          updated_at: '2026-12-29T01:00:00+00:00',
+          score: 0.0148,
+          content_included: false,
+          content: null
+        }, null, 2)
+      };
+
+      const renderDisclosure = (mode) => {
+        document.getElementById('disclosurePreview').textContent = disclosureSamples[mode];
+      };
+      document.getElementById('disclosureTabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-mode]');
+        if (!btn) return;
+        document.querySelectorAll('#disclosureTabs button').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+        renderDisclosure(btn.dataset.mode);
+      });
+      renderDisclosure('top3');
+
+      // 6 Tools Explorer
+      const toolsData = {
+        list_memory_scopes_and_tags: {
+          tag: '只读 · 词表对齐',
+          tone: 'pill-accent',
+          meta: [
+            ['函数签名', 'list_memory_scopes_and_tags()'],
+            ['调用时机', '新会话首次接入或写入前不确定已有 project:<slug> 命名与常用标签时（单会话只调一次）'],
+            ['核心输出', 'scopes[]（含 active_count）、categories[]、top_tags[:25]、pinned[]（含短号 ref，如 M-1）']
+          ],
+          example: JSON.stringify({
+            request: { name: 'list_memory_scopes_and_tags', arguments: {} },
+            response: {
+              scopes: [
+                { scope: 'global', active_count: 5 },
+                { scope: 'project:acme-web', active_count: 4 }
+              ],
+              categories: [
+                { category: 'decision', count: 4 },
+                { category: 'pitfall', count: 3 },
+                { category: 'preference', count: 2 }
+              ],
+              top_tags: [{ tag: 'csp', count: 3 }, { tag: 'proxy', count: 2 }],
+              pinned: [
+                {
+                  id: 'mem_9k4p2m7x1q',
+                  ref: 'M-1',
+                  scope: 'global',
+                  category: 'preference',
+                  title: '通用 HTTP 代理 7890 与回环直连',
+                  tags: ['proxy', 'network'],
+                  updated_at: '2026-12-29T01:00:00+00:00'
+                }
+              ]
+            }
+          }, null, 2)
+        },
+        recall_memories: {
+          tag: '只读 · 三路混合召回',
+          tone: 'pill-accent',
+          meta: [
+            ['函数签名', 'recall_memories(query="", scope=None, include_global=True, category=None, tags=None, strict_tags=False, limit=8, full_content_limit=3)'],
+            ['调用时机', '回答用户偏好、历史架构决策、踩坑规避或项目规范前先检索'],
+            ['核心输出', 'total_returned、embedding_used、items[]（含 id 与短号 ref，渐进披露）、hint_top_tags[]']
+          ],
+          example: JSON.stringify({
+            request: {
+              name: 'recall_memories',
+              arguments: {
+                query: '前端预览沙箱为什么不用 srcdoc',
+                scope: 'project:acme-web',
+                include_global: true,
+                limit: 8,
+                full_content_limit: 3
+              }
+            },
+            response: {
+              total_returned: 2,
+              embedding_used: true,
+              items: [
+                {
+                  id: 'mem_cby2e2nq32',
+                  ref: 'M-2',
+                  scope: 'project:acme-web',
+                  category: 'decision',
+                  title: 'Acme Web 前端预览沙箱采用独立域 + SHA-256 哈希 CSP',
+                  tags: ['acme-web', 'csp', 'sandbox'],
+                  pinned: false,
+                  updated_at: '2026-12-29T02:15:00+00:00',
+                  score: 0.035,
+                  content_included: true,
+                  content: '实测 iframe srcdoc 会继承父页面严格 CSP 导致脚本拦截，因此改用独立沙箱子域 + 确定性 SHA-256 哈希 + ?v=hash 不可变缓存。'
+                },
+                {
+                  id: 'mem_9k4p2m7x1q',
+                  ref: 'M-1',
+                  scope: 'global',
+                  category: 'preference',
+                  title: '开发环境外部访问统一走 7890 代理，本地回环直连',
+                  tags: ['proxy', 'dev-env', 'network'],
+                  pinned: true,
+                  updated_at: '2026-12-29T01:00:00+00:00',
+                  score: 0.0156,
+                  content_included: true,
+                  content: '外部依赖下载走 http://127.0.0.1:7890；本地回环服务必须配 NO_PROXY=localhost,127.0.0.1。'
+                }
+              ],
+              hint_top_tags: ['csp', 'postgres', 'proxy']
+            }
+          }, null, 2)
+        },
+        get_memories: {
+          tag: '只读 · 批量展开详情',
+          tone: 'pill-accent',
+          meta: [
+            ['函数签名', 'get_memories(ids: list[str])'],
+            ['调用时机', '当 recall_memories 第 4–8 条中省略正文的候选记忆相关，需要一次批量拉取完整正文与演化链时；优先传短号 M-1（大小写不敏感），兼容 mem_...'],
+            ['核心输出', 'items[]（含 ref、content、supersedes、supersedes_refs、superseded_by、superseded_by_ref）、missing_ids[]']
+          ],
+          example: JSON.stringify({
+            request: { name: 'get_memories', arguments: { ids: ['M-1', 'mem_cby2e2nq32'] } },
+            response: {
+              items: [
+                {
+                  id: 'mem_9k4p2m7x1q',
+                  ref: 'M-1',
+                  scope: 'global',
+                  category: 'preference',
+                  title: '开发环境外部访问统一走 7890 代理，本地回环直连',
+                  content: '外部依赖下载走 http://127.0.0.1:7890；本地回环服务必须配 NO_PROXY=localhost,127.0.0.1。',
+                  tags: ['proxy', 'dev-env', 'network'],
+                  pinned: true,
+                  status: 'active',
+                  superseded_by: null,
+                  superseded_by_ref: null,
+                  supersedes: [],
+                  supersedes_refs: [],
+                  created_at: '2026-12-29T01:00:00+00:00',
+                  updated_at: '2026-12-29T01:00:00+00:00'
+                },
+                {
+                  id: 'mem_cby2e2nq32',
+                  ref: 'M-2',
+                  scope: 'project:acme-web',
+                  category: 'decision',
+                  title: 'Acme Web 前端预览沙箱采用独立域 + SHA-256 哈希 CSP',
+                  content: '实测 iframe srcdoc 会继承父页面严格 CSP 导致脚本拦截，因此改用独立沙箱子域 + 确定性 SHA-256 哈希 + ?v=hash 不可变缓存。',
+                  tags: ['acme-web', 'csp', 'sandbox'],
+                  pinned: false,
+                  status: 'active',
+                  superseded_by: null,
+                  superseded_by_ref: null,
+                  supersedes: [],
+                  supersedes_refs: [],
+                  created_at: '2026-12-29T02:15:00+00:00',
+                  updated_at: '2026-12-29T02:15:00+00:00'
+                }
+              ],
+              missing_ids: []
+            }
+          }, null, 2)
+        },
+        save_memory: {
+          tag: '写入 · 含撞车去重护栏',
+          tone: 'pill-ok',
+          meta: [
+            ['函数签名', 'save_memory(scope, category, title, content, tags=[], pinned=False, supersedes_id=None, force=False)'],
+            ['调用时机', '沉淀长期决策/偏好/踩坑，或用户明确口述“记住这个”时；supersedes_id 优先传短号 M-1（兼容 mem_...）'],
+            ['核心输出', 'status="created" | "duplicate_suspected"；created 返回 memory（含 ref）、superseded_id/ref、embedding_status；duplicate_suspected 返回 similar[]（含 ref）']
+          ],
+          example: JSON.stringify({
+            request: {
+              name: 'save_memory',
+              arguments: {
+                scope: 'project:acme-web',
+                category: 'decision',
+                title: 'Acme Web 前端预览沙箱改用独立域与哈希缓存',
+                content: '…',
+                tags: ['acme-web', 'csp']
+              }
+            },
+            response: {
+              status: 'duplicate_suspected',
+              similar: [{ id: 'mem_cby2e2nq32', ref: 'M-2', title: 'Acme Web 前端预览沙箱采用独立域…', scope: 'project:acme-web', similarity: 0.965 }]
+            }
+          }, null, 2)
+        },
+        update_memory: {
+          tag: '更新 · 自动版本快照',
+          tone: 'pill-warn',
+          meta: [
+            ['函数签名', 'update_memory(id, scope=None, category=None, title=None, content=None, tags=None, pinned=None, change_note=None)'],
+            ['调用时机', '已有记忆细节演进、纠错或补充依据时原地更新；id 优先传短号 M-2（兼容 mem_...）'],
+            ['核心输出', 'status="updated"、memory（含 ref）、递增 version、重算后的 embedding_status']
+          ],
+          example: JSON.stringify({
+            request: {
+              name: 'update_memory',
+              arguments: {
+                id: 'M-2',
+                change_note: '补充跨浏览器 CSP 兼容性实测依据'
+              }
+            },
+            response: {
+              status: 'updated',
+              memory: {
+                id: 'mem_cby2e2nq32',
+                ref: 'M-2',
+                scope: 'project:acme-web',
+                title: 'Acme Web 前端预览沙箱采用独立域 + SHA-256 哈希 CSP'
+              },
+              version: 2,
+              embedding_status: 'ok'
+            }
+          }, null, 2)
+        },
+        forget_memory: {
+          tag: '归档 · 可恢复软遗忘',
+          tone: 'pill-danger',
+          meta: [
+            ['函数签名', 'forget_memory(id: str, reason: str | None = None)'],
+            ['调用时机', '旧记忆已作废、被证明错误或用户明确要求删除/忘掉时；id 优先传短号 M-5（兼容 mem_...）'],
+            ['核心输出', 'status="archived"、ref、id、title（立刻退出默认 recall_memories）']
+          ],
+          example: JSON.stringify({
+            request: {
+              name: 'forget_memory',
+              arguments: { id: 'M-5', reason: '已迁移至新方案，不再适用' }
+            },
+            response: {
+              status: 'archived',
+              ref: 'M-5',
+              id: 'mem_old00100',
+              title: '旧开发模型默认配置'
+            }
+          }, null, 2)
+        }
+      };
+
+      const renderTool = (name) => {
+        const t = toolsData[name];
+        const header = document.getElementById('toolHeader');
+        header.innerHTML = '';
+        const h3 = document.createElement('h3');
+        h3.style.fontFamily = 'var(--font-mono)';
+        h3.textContent = name;
+        const badge = document.createElement('span');
+        badge.className = 'pill ' + t.tone;
+        badge.textContent = t.tag;
+        header.append(h3, badge);
+
+        const dl = document.getElementById('toolMeta');
+        dl.innerHTML = '';
+        t.meta.forEach(([k, v]) => {
+          const dt = document.createElement('dt');
+          dt.textContent = k;
+          const dd = document.createElement('dd');
+          if (k === '函数签名') {
+            const code = document.createElement('code');
+            code.textContent = v;
+            dd.append(code);
+          } else {
+            dd.textContent = v;
+          }
+          dl.append(dt, dd);
+        });
+        document.getElementById('toolExample').textContent = t.example;
+      };
+
+      document.getElementById('toolTabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-tool]');
+        if (!btn) return;
+        document.querySelectorAll('#toolTabs button').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+        renderTool(btn.dataset.tool);
+      });
+      renderTool('list_memory_scopes_and_tags');
+
+      // Copy rule template
+      const copyBtn = document.getElementById('copyRuleBtn');
+      copyBtn.addEventListener('click', async () => {
+        const text = document.getElementById('ruleTemplate').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          copyBtn.textContent = '已复制';
+          setTimeout(() => { copyBtn.textContent = '复制 Rule 模板'; }, 1600);
+        } catch {
+          copyBtn.textContent = '请手动选中复制';
+          setTimeout(() => { copyBtn.textContent = '复制 Rule 模板'; }, 1800);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

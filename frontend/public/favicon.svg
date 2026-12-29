@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    .tile { fill: #00636b; }
+    .ring { stroke: #49bcc2; stroke-opacity: 0; }
+    .frame { stroke: #fafbfc; }
+    .bars { stroke: #fafbfc; }
+    .anchor { fill: #fafbfc; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #131719; }
+      .ring { stroke: #49bcc2; stroke-opacity: 0.55; }
+      .frame { stroke: #49bcc2; }
+      .bars { stroke: #e9ecef; }
+      .anchor { fill: #49bcc2; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="7" />
+  <rect class="ring" x="0.75" y="0.75" width="30.5" height="30.5" rx="6.25" stroke-width="1.5" />
+  <path class="frame" d="M15 25H10A3 3 0 0 1 7 22V10A3 3 0 0 1 10 7H22A3 3 0 0 1 25 10V14" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path class="bars" d="M11 13H21" stroke-width="2.2" stroke-linecap="round" />
+  <path class="bars" d="M11 19H15.5" stroke-width="2.2" stroke-linecap="round" />
+  <polygon class="anchor" points="22.5,18.9 26.1,22.5 22.5,26.1 18.9,22.5" />
+</svg>

@@ -1,0 +1,20 @@
+memvault.example.com {
+    encode gzip zstd
+
+    reverse_proxy 127.0.0.1:8200 {
+        # Streamable HTTP MCP requires unbuffered responses and preserved Authorization headers.
+        flush_interval -1
+    }
+
+    # Caddy forwards X-Forwarded-For by default. MemVault runs Uvicorn with --no-proxy-headers so
+    # MEMVAULT_TRUSTED_PROXIES is the sole trust config; set it to the peer IP/CIDR MemVault sees:
+    # - Host-native uvicorn on 127.0.0.1:8200 -> MEMVAULT_TRUSTED_PROXIES=127.0.0.1,::1
+    # - Docker Compose behind host Caddy -> Docker bridge gateway IP/CIDR (NOT 127.0.0.1)
+    # - Docker Compose behind a Caddy container -> Caddy container IP/CIDR on the shared network
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+}

@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: memvault
+          POSTGRES_PASSWORD: memvault_ci_password
+          POSTGRES_DB: memvault_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U memvault -d memvault_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MEMVAULT_DATABASE_URL: postgresql+asyncpg://memvault:memvault_ci_password@127.0.0.1:5432/memvault
+      MEMVAULT_TEST_DATABASE_URL: postgresql+asyncpg://memvault:memvault_ci_password@127.0.0.1:5432/memvault_test
+      MEMVAULT_SECRET_KEY: ci-ephemeral-secret-key-for-automated-pytest-runs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check app tests
+      - run: uv run pytest -q
+
+  frontend-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - working-directory: frontend
+        run: pnpm typecheck
+      - working-directory: frontend
+        run: CI=true pnpm test
+      - working-directory: frontend
+        run: pnpm build
+      - name: Check tracked files for secrets and local paths
+        env:
+          # Configure an optional private ERE blocklist in repository secrets so maintainer-private
+          # hostnames, ports, or project names are enforced in CI without committing them to git.
+          PRIVACY_DENYLIST_REGEX: ${{ secrets.PRIVACY_DENYLIST_REGEX }}
+        run: |
+          set -euo pipefail
+          tracked_files="$(git ls-files)"
+          env_hits=""
+          env_rc=0
+          env_hits="$(printf '%s\n' "$tracked_files" | grep -E '(^|/)\.env($|\.)')" || env_rc=$?
+          if [ "$env_rc" -eq 0 ]; then
+            non_example=""
+            non_example_rc=0
+            non_example="$(printf '%s\n' "$env_hits" | grep -vE '\.env\.example$')" || non_example_rc=$?
+            if [ "$non_example_rc" -eq 0 ]; then
+              echo "Error: tracked .env file detected:"
+              printf '%s\n' "$non_example"
+              exit 1
+            elif [ "$non_example_rc" -ne 1 ]; then
+              echo "Error: tracked .env filter failed (exit code ${non_example_rc})"
+              exit "$non_example_rc"
+            fi
+          elif [ "$env_rc" -ne 1 ]; then
+            echo "Error: tracked .env scan failed (exit code ${env_rc})"
+            exit "$env_rc"
+          fi
+
+          scan_tracked() {
+            local label="$1"
+            local pattern="$2"
+            local matches=""
+            local rc=0
+            matches="$(git grep -ilE "$pattern" HEAD -- . ':(exclude)backend/uv.lock' ':(exclude)frontend/pnpm-lock.yaml' 2>/dev/null)" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "Error: ${label} pattern matched tracked file(s):"
+              printf '%s\n' "$matches"
+              exit 1
+            elif [ "$rc" -ne 1 ]; then
+              echo "Error: ${label} scan failed (exit code ${rc})"
+              exit "$rc"
+            fi
+          }
+
+          scan_tracked "secret or local path" "([B]EGIN (RSA |EC |OPENSSH )?PRIVATE KEY|[s]k-[A-Za-z0-9_-]{24,}|[g]hp_[A-Za-z0-9]{20,}|[m]v_[0-9a-f]{8}_[A-Za-z0-9_-]{32}|[f]ile:///|/[U]sers/)"
+
+          if [ -n "${PRIVACY_DENYLIST_REGEX:-}" ]; then
+            scan_tracked "privacy denylist" "$PRIVACY_DENYLIST_REGEX"
+          fi
