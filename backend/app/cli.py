@@ -8,9 +8,10 @@ import sys
 from sqlalchemy import select
 
 from app.db import configure_database, dispose_database, get_session_factory
-from app.models import Memory, User
+from app.models import User
 from app.security import hash_password
-from app.services.embedding import build_embedding_text, get_embedding_client
+from app.services import memory_service
+from app.services.embedding import get_embedding_client
 
 
 async def reembed_memories(*, reembed_all: bool, batch_size: int = 32) -> int:
@@ -20,41 +21,21 @@ async def reembed_memories(*, reembed_all: bool, batch_size: int = 32) -> int:
         return 1
 
     configure_database()
-    updated = 0
-    failed = 0
     try:
         async with get_session_factory()() as db:
-            stmt = select(Memory).order_by(Memory.updated_at.asc())
-            if not reembed_all:
-                stmt = stmt.where(Memory.embedding.is_(None))
-            memories = list((await db.execute(stmt)).scalars().all())
-            total = len(memories)
-            print(f"Found {total} memory record(s) to embed with model {embed_client.model}.")
-
-            for start in range(0, total, batch_size):
-                batch = memories[start : start + batch_size]
-                texts = [
-                    build_embedding_text(
-                        scope=mem.scope,
-                        category=mem.category,
-                        tags=list(mem.tags or []),
-                        title=mem.title,
-                        content=mem.content,
-                    )
-                    for mem in batch
-                ]
-                vectors = await embed_client.embed_texts(texts)
-                if vectors is None or len(vectors) != len(batch):
-                    failed += len(batch)
-                    continue
-                for mem, vec in zip(batch, vectors, strict=True):
-                    mem.embedding = vec
-                    mem.embedding_model = embed_client.model
-                    updated += 1
-                await db.commit()
-
-            print(f"Reembed complete: updated={updated}, failed={failed}, total={total}")
-            return 0 if failed == 0 else 2
+            result = await memory_service.reembed_memories(
+                db,
+                embed_client=embed_client,
+                user_id=None,
+                reembed_all=reembed_all,
+                batch_size=batch_size,
+            )
+            print(
+                f"Reembed complete (model={embed_client.model}): "
+                f"updated={result.succeeded}, failed={result.failed}, "
+                f"processed={result.processed}, remaining={result.remaining}"
+            )
+            return 0 if result.failed == 0 else 2
     finally:
         await dispose_database()
 

@@ -293,7 +293,9 @@ async def approve_user(
     admin: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserSingleResponse:
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.status != "pending":
@@ -313,7 +315,9 @@ async def reject_user(
     _admin: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.is_admin:
@@ -332,7 +336,9 @@ async def disable_user(
     admin: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserSingleResponse:
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.id == admin.id or target.is_admin:
@@ -356,7 +362,9 @@ async def reset_user_password(
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserResetPasswordResponse:
     response.headers["Cache-Control"] = "no-store"
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.id == admin.id or target.is_admin:
@@ -381,7 +389,9 @@ async def enable_user(
     _admin: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserSingleResponse:
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.status == "pending":
@@ -400,7 +410,9 @@ async def delete_user(
     admin: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    target = (
+        await db.execute(select(User).where(User.id == user_id).with_for_update())
+    ).scalar_one_or_none()
     if target is None:
         raise NotFoundError("User not found")
     if target.id == admin.id or target.is_admin:

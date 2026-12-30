@@ -150,6 +150,7 @@ async def test_memory_crud_revisions_duplicates_and_supersede(client: AsyncClien
         "scope": "project:acme-web-1",
         "active_count": 1,
         "total_count": 2,
+        "filtered_count": 1,
     }
     assert any(t["tag"] == "csp" and t["count"] == 1 for t in tax_body["tags"])
 
@@ -1267,6 +1268,260 @@ async def test_scoped_taxonomy_and_tag_filtering_special_chars(app_factory) -> N
                 s for s in tax_arch["scopes"] if s["scope"] == "project:acme-web"
             )
             assert proj_scope_stat["active_count"] == 1
+            assert proj_scope_stat["filtered_count"] == 1
             assert proj_scope_stat["total_count"] == 2
+
+            # Filtering by category updates scope filtered_count while preserving active_count.
+            tax_decision = (
+                await alice.get(
+                    "/api/v1/taxonomy",
+                    params={"status": "active", "category": "decision"},
+                )
+            ).json()
+            by_scope = {s["scope"]: s for s in tax_decision["scopes"]}
+            assert by_scope["global"]["active_count"] == 1
+            assert by_scope["global"]["filtered_count"] == 1
+            assert by_scope["project:acme-web"]["active_count"] == 1
+            assert by_scope["project:acme-web"]["filtered_count"] == 0
+        finally:
+            await alice.aclose()
+
+
+@pytest.mark.asyncio
+async def test_supersedes_id_normalization_and_status_guard(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "sup_guard_alice")
+        try:
+            first = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "global",
+                    "category": "decision",
+                    "title": "Use PostgreSQL 17",
+                    "content": "Single database for vector and trigram search.",
+                    "tags": ["postgres"],
+                },
+            )
+            assert first.status_code == 201
+            m1 = first.json()["memory"]
+
+            # Empty/whitespace supersedes_id must normalize to None and still trigger dedup.
+            dup_blank = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "global",
+                    "category": "decision",
+                    "title": "Use PostgreSQL 17",
+                    "content": "Single database for vector and trigram search.",
+                    "tags": ["postgres"],
+                    "supersedes_id": "   ",
+                },
+            )
+            assert dup_blank.status_code == 409
+            assert dup_blank.json()["error"]["code"] == "duplicate_suspected"
+
+            # Valid supersede marks M-1 as superseded.
+            second = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "global",
+                    "category": "decision",
+                    "title": "Use PostgreSQL 17 with pgvector",
+                    "content": "Updated architecture rationale.",
+                    "tags": ["postgres"],
+                    "supersedes_id": m1["ref"],
+                },
+            )
+            assert second.status_code == 201
+
+            # Re-superseding an already superseded memory must be rejected with 409.
+            third = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "global",
+                    "category": "decision",
+                    "title": "Third attempt",
+                    "content": "Cannot supersede a non-active entry.",
+                    "tags": ["postgres"],
+                    "supersedes_id": m1["ref"],
+                },
+            )
+            assert third.status_code == 409
+            assert third.json()["error"]["code"] == "memory_not_active"
+        finally:
+            await alice.aclose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_create_and_import_serialize_dedup(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "race_alice")
+        alice_b = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        )
+        login_b = await alice_b.post(
+            "/api/v1/auth/login",
+            json={"username": "race_alice", "password": "StrongPass123!"},
+        )
+        assert login_b.status_code == 200
+        try:
+            payload = {
+                "scope": "project:acme-web",
+                "category": "pitfall",
+                "title": "Concurrent duplicate check",
+                "content": "Only one concurrent write should win without force.",
+                "tags": ["concurrency"],
+            }
+            r1, r2 = await asyncio.gather(
+                alice.post("/api/v1/memories", json=payload),
+                alice_b.post("/api/v1/memories", json=payload),
+            )
+            statuses = sorted([r1.status_code, r2.status_code])
+            assert statuses == [201, 409]
+            listed = (await alice.get("/api/v1/memories")).json()
+            assert listed["total"] == 1
+            assert listed["items"][0]["ref"] == "M-1"
+
+            # Concurrent skip imports with the same payload should only create one record.
+            backup_body = {
+                "backup": {
+                    "schema_version": 1,
+                    "exported_at": "2026-12-30T00:00:00Z",
+                    "items": [
+                        {
+                            "scope": "global",
+                            "category": "fact",
+                            "title": "Concurrent import entry",
+                            "content": "Imported safely once.",
+                            "tags": ["backup"],
+                            "pinned": False,
+                            "status": "active",
+                        }
+                    ],
+                },
+                "conflict_mode": "skip",
+            }
+            i1, i2 = await asyncio.gather(
+                alice.post("/api/v1/memories/import", json=backup_body),
+                alice_b.post("/api/v1/memories/import", json=backup_body),
+            )
+            assert i1.status_code == 200 and i2.status_code == 200
+            imported_sum = i1.json()["imported"] + i2.json()["imported"]
+            skipped_sum = i1.json()["skipped"] + i2.json()["skipped"]
+            assert imported_sum == 1
+            assert skipped_sum == 1
+        finally:
+            await alice.aclose()
+            await alice_b.aclose()
+
+
+@pytest.mark.asyncio
+async def test_overwrite_import_clears_stale_superseded_by(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "sup_import_alice")
+        try:
+            m1 = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "decision",
+                        "title": "Cache backend choice",
+                        "content": "Use Redis for session cache.",
+                        "tags": ["cache"],
+                    },
+                )
+            ).json()["memory"]
+            backup_before = (await alice.get("/api/v1/memories/export")).json()
+
+            m2_resp = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "global",
+                    "category": "decision",
+                    "title": "Cache backend choice v2",
+                    "content": "Use PostgreSQL unlogged tables instead.",
+                    "tags": ["cache"],
+                    "supersedes_id": m1["ref"],
+                },
+            )
+            assert m2_resp.status_code == 201
+
+            before_restore = (await alice.get(f"/api/v1/memories/{m1['id']}")).json()["memory"]
+            assert before_restore["status"] == "superseded"
+            assert before_restore["superseded_by"] is not None
+
+            imp = await alice.post(
+                "/api/v1/memories/import",
+                json={"backup": backup_before, "conflict_mode": "overwrite"},
+            )
+            assert imp.status_code == 200
+            assert imp.json()["updated"] == 1
+
+            after_restore = (await alice.get(f"/api/v1/memories/{m1['id']}")).json()["memory"]
+            assert after_restore["status"] == "active"
+            assert after_restore["superseded_by"] is None
+        finally:
+            await alice.aclose()
+
+
+@pytest.mark.asyncio
+async def test_shared_reembed_skips_memory_edited_during_embedding(app_factory) -> None:
+    from app.db import get_session_factory
+    from app.services import memory_service
+
+    app, embed = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "cli_reembed_alice")
+        try:
+            embed.failing = True
+            created = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "fact",
+                        "title": "Primary datastore",
+                        "content": "Redis",
+                        "tags": ["db"],
+                    },
+                )
+            ).json()["memory"]
+            assert created["has_embedding"] is False
+
+            embed.failing = False
+            old_vec = make_basis_vector([(60, 1.0)])
+
+            class RacingEmbedClient(FakeEmbeddingClient):
+                async def embed_texts(self, texts: list[str]) -> list[list[float]] | None:
+                    # Simulate a concurrent Web edit that updates content + writes a fresh vector.
+                    patch_resp = await alice.patch(
+                        f"/api/v1/memories/{created['id']}",
+                        json={"content": "PostgreSQL", "change_note": "Switch datastore"},
+                    )
+                    assert patch_resp.status_code == 200
+                    return [old_vec for _ in texts]
+
+            racing_client = RacingEmbedClient(make_test_settings(embed_model="racing-embed"))
+            async with get_session_factory()() as db:
+                res = await memory_service.reembed_memories(
+                    db,
+                    embed_client=racing_client,
+                    user_id=None,
+                    reembed_all=True,
+                )
+            assert res.processed == 1
+            assert res.succeeded == 0
+
+            async with get_session_factory()() as db:
+                refreshed = (
+                    await db.execute(select(Memory).where(Memory.id == created["id"]))
+                ).scalar_one()
+                assert refreshed.content == "PostgreSQL"
+                assert refreshed.embedding_model == embed.model
         finally:
             await alice.aclose()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import shlex
@@ -1396,7 +1397,94 @@ async def test_memory_insights_tracks_mcp_recalls_zero_hit_gaps_and_dormant_memo
             assert bob_insights["top_recalled"] == []
             assert bob_insights["zero_hit_gaps"] == []
             assert bob_insights["dormant_memories"] == []
+
+            # Filling the knowledge gap and getting a subsequent hit resolves the gap.
+            gap_fill = await alice.post(
+                "/api/v1/memories",
+                json={
+                    "scope": "project:acme-web",
+                    "category": "workflow",
+                    "title": "Redis cluster failover runbook",
+                    "content": "Promote replica and verify sentinel quorum.",
+                    "tags": ["redis"],
+                },
+            )
+            assert gap_fill.status_code == 201
+            await _mcp_call(
+                5,
+                "recall_memories",
+                {
+                    "query": "redis cluster failover",
+                    "scope": "project:acme-web",
+                },
+            )
+            after_hit = (await alice.get("/api/v1/memories/insights?dormant_days=30")).json()
+            assert after_hit["summary"]["zero_hit_query_count"] == 0
+            assert after_hit["zero_hit_gaps"] == []
+            hits_before_archive = after_hit["summary"]["total_recall_hits"]
+            assert hits_before_archive >= 3
+
+            # Archiving a previously recalled memory must not reduce cumulative recall hits.
+            arch_resp = await alice.post(
+                f"/api/v1/memories/{m1['id']}/archive",
+                json={"reason": "retired"},
+            )
+            assert arch_resp.status_code == 200
+            after_archive = (await alice.get("/api/v1/memories/insights?dormant_days=30")).json()
+            assert after_archive["summary"]["total_recall_hits"] == hits_before_archive
         finally:
             await engine.dispose()
             await alice.aclose()
             await bob.aclose()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_approve_and_reject_cannot_both_succeed(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        admin, _ = await create_user_client(app, "race_admin")
+        admin_b = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        )
+        login_b = await admin_b.post(
+            "/api/v1/auth/login",
+            json={"username": "race_admin", "password": "StrongPass123!"},
+        )
+        assert login_b.status_code == 200
+        guest = AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver")
+        try:
+            inv = await admin.post("/api/v1/admin/invites", json={"max_uses": 5, "note": "race"})
+            assert inv.status_code == 201
+            code = inv.json()["plaintext_code"]
+
+            reg = await guest.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "pending_race_user",
+                    "password": "Password123!",
+                    "invite_code": code,
+                },
+            )
+            assert reg.status_code == 201
+            uid = reg.json()["user"]["id"]
+
+            r_approve, r_reject = await asyncio.gather(
+                admin.post(f"/api/v1/admin/users/{uid}/approve"),
+                admin_b.post(f"/api/v1/admin/users/{uid}/reject"),
+            )
+            # Exactly one transition succeeds; the loser observes 404 or 409.
+            if r_approve.status_code == 200:
+                assert r_reject.status_code == 409
+                users = (await admin.get("/api/v1/admin/users")).json()["items"]
+                matched = next(u for u in users if u["id"] == uid)
+                assert matched["status"] == "active"
+            else:
+                assert r_reject.status_code == 204
+                assert r_approve.status_code in (404, 409)
+                users = (await admin.get("/api/v1/admin/users")).json()["items"]
+                assert all(u["id"] != uid for u in users)
+        finally:
+            await admin.aclose()
+            await admin_b.aclose()
+            await guest.aclose()

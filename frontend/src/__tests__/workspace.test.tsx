@@ -1566,10 +1566,24 @@ describe('WorkspacePage flows', () => {
             tagMap.set(t, (tagMap.get(t) ?? 0) + 1);
           }
         }
+        const scopeFilteredCount = (scopeName: string) =>
+          allMemories.filter(
+            (m) => m.scope === scopeName && (!category || m.category === category),
+          ).length;
         return jsonResponse({
           scopes: [
-            { scope: 'global', active_count: 1, total_count: 1, filtered_count: 1 },
-            { scope: 'project:acme-web', active_count: 1, total_count: 1, filtered_count: 1 },
+            {
+              scope: 'global',
+              active_count: 1,
+              total_count: 1,
+              filtered_count: scopeFilteredCount('global'),
+            },
+            {
+              scope: 'project:acme-web',
+              active_count: 1,
+              total_count: 1,
+              filtered_count: scopeFilteredCount('project:acme-web'),
+            },
           ],
           categories: Array.from(catMap.entries()).map(([c, count]) => ({ category: c, count })),
           tags: Array.from(tagMap.entries()).map(([tag, count]) => ({ tag, count })),
@@ -1612,13 +1626,21 @@ describe('WorkspacePage flows', () => {
     expect(await screen.findByText('Global decision note')).toBeInTheDocument();
     expect(screen.getByText('Project pitfall note')).toBeInTheDocument();
 
+    // Clicking category "decision" updates scope counts (including "全部空间") via filtered_count.
+    const sidebar = screen.getByLabelText('记忆分类与筛选');
+    await user.click(within(sidebar).getByRole('button', { name: /decision/ }));
+    await waitFor(() => {
+      expect(within(sidebar).getByRole('button', { name: /全部空间/ })).toHaveTextContent('1');
+      expect(within(sidebar).getByRole('button', { name: /acme-web/ })).toHaveTextContent('0');
+    });
+    await user.click(within(sidebar).getByRole('button', { name: /decision/ }));
+
     // Selecting a project scope narrows sidebar tags so unrelated global tags disappear,
     // and displays a removable filter chip in the list header.
     await user.click(screen.getByRole('button', { name: /acme-web/ }));
     await waitFor(() => {
       expect(screen.queryByText('#global-only')).not.toBeInTheDocument();
     });
-    const sidebar = screen.getByLabelText('记忆分类与筛选');
     expect(within(sidebar).getByRole('button', { name: /#proj-only/ })).toBeInTheDocument();
     expect(screen.getByLabelText('当前筛选条件')).toHaveTextContent('空间: acme-web');
 

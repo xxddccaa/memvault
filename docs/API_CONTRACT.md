@@ -169,29 +169,32 @@ Progressive Disclosure (`recall_memories` output):
 - Health check (no auth): `GET /healthz` → `200 { "status": "ok", "db": "ok", "embed_configured": true, "embed_model": "Qwen3-Embedding-0.6B", "embed_dim": 1024 }`.
 
 ### 4.2 Auth Endpoints
-- `GET /api/v1/auth/config` → `200 { "registration_enabled": true, "has_users": false, "public_url": "http://127.0.0.1:8200" }`
+- `GET /api/v1/auth/config` → `200 { "registration_enabled": true, "has_users": false, "invite_required": false, "approval_required": false, "public_url": "http://127.0.0.1:8200" }`
 - `POST /api/v1/auth/register`
-  - Body: `{ "username": "string", "password": "string" }` (password ≥ 8 chars)
-  - `201 { "user": { "id": "usr_...", "username": "...", "created_at": "..." } }` (sets `mv_session` cookie)
-  - `403` when `ALLOW_REGISTRATION=false` and `users` already non-empty (first user is always allowed to bootstrap!)
+  - Body: `{ "username": "string", "password": "string", "invite_code": "string | null" }` (password ≥ 8 chars)
+  - First user bootstraps as active admin (`is_admin=true, status="active"`, sets `mv_session` cookie). Subsequent registrations require a valid `invite_code` and create a `pending` account (`pending_approval=true`) awaiting admin approval via `/api/v1/admin/users/{id}/approve`.
+  - `201 { "user": { "id": "usr_...", "username": "...", "is_admin": false, "status": "pending", "created_at": "..." }, "pending_approval": true }`
+  - `403` when `users` is non-empty and `invite_code` is missing, invalid, expired, revoked, or exhausted
   - `409` if username exists
   - `429` (`rate_limited`, with `Retry-After` header) when exceeding `MEMVAULT_AUTH_RATE_LIMIT_PER_MIN` per IP per 60s window
 - `POST /api/v1/auth/login`
   - Body: `{ "username": "string", "password": "string" }`
-  - `200 { "user": { "id": "usr_...", "username": "...", "created_at": "..." } }` (sets `mv_session` cookie)
-  - `401` on invalid credentials
+  - `200 { "user": { "id": "usr_...", "username": "...", "is_admin": true, "status": "active", "created_at": "..." } }` (sets `mv_session` cookie)
+  - `401` on invalid credentials; `403` if account is `pending` or `disabled`
   - `429` (`rate_limited`, with `Retry-After` header) when exceeding `MEMVAULT_AUTH_RATE_LIMIT_PER_MIN` per IP per 60s window
+- `POST /api/v1/auth/change-password` → `204` (verifies current password, increments `session_version`, re-issues current session cookie)
 - `POST /api/v1/auth/logout` → `204` (clears cookie)
-- `GET /api/v1/auth/me` → `200 { "user": { "id": "usr_...", "username": "...", "created_at": "..." } }` or `401`
+- `GET /api/v1/auth/me` → `200 { "user": { "id": "usr_...", "username": "...", "is_admin": true, "status": "active", "created_at": "..." } }` or `401`
 
 ### 4.3 Taxonomy Endpoint
 - `GET /api/v1/taxonomy`
+  - Optional query params: `scope?`, `category?`, `status?` (default `"active"`, supports `"all"`).
   - Response `200`:
     ```json
     {
       "scopes": [
-        { "scope": "global", "active_count": 5, "total_count": 6 },
-        { "scope": "project:acme-web", "active_count": 3, "total_count": 3 }
+        { "scope": "global", "active_count": 5, "total_count": 6, "filtered_count": 5 },
+        { "scope": "project:acme-web", "active_count": 3, "total_count": 3, "filtered_count": 3 }
       ],
       "categories": [
         { "category": "decision", "count": 4 }

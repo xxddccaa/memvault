@@ -17,9 +17,9 @@ MemVault 是面向多 Agent 协作的自托管长期记忆库，采用单进程 
 | 路径 | 职责 | 边界与禁忌 |
 | :--- | :--- | :--- |
 | `backend/app/` | FastAPI 入口、ORM 模型、REST 路由、MCP 工具、安全鉴权、混合召回与维护 CLI (`app.cli`) | 严禁把 `user_id` 暴露为 MCP 工具参数；所有租户表查询必须带 `user_id` 条件 |
-| `backend/alembic/` | PostgreSQL 17 Schema 与增量迁移（`0001_initial`、`0002_token_expiry_and_ciphertext`、`0003_memory_short_ref`） | 仅通过新增 Alembic revision 演进结构；禁止静默修改已发布迁移 |
+| `backend/alembic/` | PostgreSQL 17 Schema 与增量迁移（`0001_initial` ~ `0005_session_and_insights`） | 仅通过新增 Alembic revision 演进结构；禁止静默修改已发布迁移 |
 | `backend/tests/` | 基于专用回环 PG 17 测试库的集成与回归测试（`conftest.py` 含确定性 `FakeEmbeddingClient`） | 测试夹具不得写入真实凭据、私网地址或个人业务项目名 |
-| `frontend/src/` | React 19 SPA：API 客户端、工作台、召回测试台、Token 与接入、调用日志、`tokens.css` 主题 | 禁止引入 `rehype-raw` 或外部 CDN 字体/脚本/图片；禁止在前端缓存明文 Token |
+| `frontend/src/` | React 19 SPA：API 客户端、工作台、召回测试台、记忆洞察、Token 与接入、用户与邀请码管理、调用日志、`tokens.css` 主题 | 禁止引入 `rehype-raw` 或外部 CDN 字体/脚本/图片；禁止在前端缓存明文 Token |
 | `deploy/` | `Dockerfile`、`docker-compose.yml`、`Caddyfile.example` | 严禁硬编码密钥；Compose 缺失必填环境变量时应直接失败 |
 | `docs/` | 锁定契约 [`API_CONTRACT.md`](docs/API_CONTRACT.md)、离线交互手册 HTML 与本地零 CDN SVG 资产 | 仅存放脱敏后的通用开源示例；不提交任务过程临时文档 |
 | `.runtime/` | 本地运行态目录（本地 `.env`、日志、PID、启动脚本等） | 已被 `.gitignore` 与 `.dockerignore` 双重忽略，严禁入库或打进镜像 |
@@ -43,7 +43,7 @@ MemVault 是面向多 Agent 协作的自托管长期记忆库，采用单进程 
 5. **多租户与 Token 安全**：
    - `user_id` 由 `BearerAuthMcpApp` 从 Bearer Token SHA-256 哈希反查并写入 `ContextVar`，不对模型暴露。
    - `api_tokens` 支持 `expires_at`（过期返回 401 `Bearer token has expired`）；`token_ciphertext` 使用由 `MEMVAULT_SECRET_KEY` 派生的 Fernet 密钥加密存储以支持 `/api/v1/tokens/{id}/reveal` 回显复制（响应头 `Cache-Control: no-store`）；吊销立即置 `revoked_at` 并清空 `token_ciphertext = NULL`。
-   - `.env.example` 默认 `MEMVAULT_ALLOW_REGISTRATION=false`（首用户初始化后锁死注册）；`/api/v1/auth/login` 与 `/register` 受 `MEMVAULT_AUTH_RATE_LIMIT_PER_MIN`（默认 `15`/分钟，`0` 关闭）滑动窗口 IP 限流保护（返回 `429 rate_limited` + `Retry-After`）。
+   - 注册与账号治理：空库首用户自动成为管理员并激活；后续用户注册须持有有效一次性/限次邀请码并进入 `pending` 审批队列，由管理员在 `/api/v1/admin/*` 批准/拒绝/停用/重置密码；修改或重置密码会递增 `users.session_version` 使旧会话 Cookie 立即失效。`/api/v1/auth/login` 与 `/register` 受 `MEMVAULT_AUTH_RATE_LIMIT_PER_MIN`（默认 `15`/分钟，`0` 关闭）滑动窗口 IP 限流保护（返回 `429 rate_limited` + `Retry-After`）。
    - 云端 Embedding API 可通过 `MEMVAULT_EMBED_SEND_DIMENSIONS=true` 在 `/embeddings` 请求体附带 `dimensions: MEMVAULT_EMBED_DIM`（默认 `false` 兼容本地 vLLM/Ollama）。
    - 备份与免 SSH 补算：`GET /api/v1/memories/export`、`POST /api/v1/memories/import`（上限 `2000` 条，支持 `skip`/`overwrite`）与 `POST /api/v1/memories/reembed`（配合 `GET /api/v1/taxonomy` 的 `deferred_embedding_count`）。
 

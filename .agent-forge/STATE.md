@@ -1,21 +1,24 @@
 # MemVault 当前状态
 
-- 当前阶段：**v1.1 公网自托管加固、备份导出/导入、一键补算向量与开源门面已完成实施并待验收**。
+- 当前阶段：**v1.2 自托管加固、邀请码审批与记忆洞察已上线，并完成数据一致性与体验收口**。
 - 目标：面向个人与多 Agent 协作的自托管、多租户长期记忆库（产品名 **MemVault**，默认 MCP 挂载名 **`agent_memory`**），基于 PostgreSQL 17（`pgvector` + `pg_trgm`）、FastAPI、Official Stateless MCP Streamable HTTP 与 React 19 单进程交付。
-- 基线：本地 `feat/v1-foundation` 分支已包含：
-  - 完整多租户后端、3 份 Alembic 迁移（`0001_initial`、`0002_token_expiry_and_ciphertext`、`0003_memory_short_ref`）与 40/40 实库 PG17 集成测试；
+- 基线：当前 `main` 分支已包含：
+  - 完整多租户后端、5 份 Alembic 迁移（`0001_initial` ~ `0005_session_and_insights`）与实库 PG17 集成测试；
+  - 管理员角色、邀请码注册与审批队列、密码管理与 `session_version` 会话失效机制；
   - 6 个自解释动词+宾语 MCP 工具（`list_memory_scopes_and_tags`、`recall_memories`、`get_memories`、`save_memory`、`update_memory`、`forget_memory`），配齐 `ToolAnnotations`、单行 `description` 与字段级 `inputSchema`/枚举；
-  - React 19 + Tailwind CSS v4 单进程 Web 控制台（工作台、召回测试、Token 与接入、调用日志）、全套自适应品牌图标/Favicon/Manifest 与 74/74 Vitest 回归测试；
+  - React 19 + Tailwind CSS v4 单进程 Web 控制台（工作台、召回测试、记忆洞察、Token 与接入、用户与邀请码管理、调用日志）、全套自适应品牌图标/Favicon/Manifest 与 Vitest 回归测试；
   - 开源卫生基线（`AGENTS.md`、`.gitignore`/`.dockerignore` 隔离 `.runtime/`、离线零 CDN 文档与敏感词零命中门禁）。
-- 仓库交付约定：未来首次向公开 GitLab / GitHub 推送前，须将本地开发提交历史 squash 为干净的初始提交，仅经人工明确授权后执行 `git push`。
 
 ## 当前任务
 
-- **v1.1 公网自托管与开源就绪收口**（已实现，待评审与终验）：
-  1. Web 控制台与 API 一键导出 / 导入 JSON 备份（租户隔离、无向量轻量备份、导入支持冲突策略与自动补算）；
-  2. Web 工作台一键补算 `deferred` 待向量化记忆（免 SSH 敲 CLI）；
-  3. 公网自托管安全默认：`.env.example` 默认 `MEMVAULT_ALLOW_REGISTRATION=false`（首用户初始化后自动锁死对外注册）、`/api/v1/auth/login` 与 `/register` 轻量滑动窗口 IP 限流、`MEMVAULT_EMBED_SEND_DIMENSIONS` 云端 Embedding 维度适配、`app.cli reset-password` 运维口令重置；
-  4. 开源门面：根目录 `LICENSE`（MIT）与 `.github/workflows/ci.yml`。
+- **评审收口与数据一致性加固**（已实施并验证）：
+  1. `supersedes_id` 空串归一化与非活跃目标防护（`409 memory_not_active`）；
+  2. 同用户并发创建记忆与并发导入的事务级串行化（`pg_advisory_xact_lock`），防止并发绕过查重；
+  3. 覆盖导入恢复非 `superseded` 状态时自动清理残留 `superseded_by`；
+  4. CLI `reembed` 统一复用 `memory_service.reembed_memories` 的行锁与内容快照比对，避免旧向量覆盖新正文；
+  5. 工作台 `GET /api/v1/taxonomy` 返回真实 `filtered_count` 并保持 `active_count` 语义稳定，侧边栏联动展示；
+  6. 记忆洞察知识缺口在后续命中后自动消解，累计召回命中口径不再因归档下降；
+  7. 管理员审批/拒绝/启停/删除用户统一加 `FOR UPDATE` 行锁；`hybrid_recall` 延迟加载 `embedding` 并在无标签空查询时下推 SQL `ORDER BY + LIMIT`。
 
 ## 有效关键决策
 

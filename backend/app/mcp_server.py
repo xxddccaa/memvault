@@ -27,7 +27,7 @@ from app.db import (
     reset_tenant_context,
     set_tenant_context,
 )
-from app.exceptions import DuplicateSuspectedError, NotFoundError
+from app.exceptions import ConflictError, DuplicateSuspectedError, NotFoundError
 from app.models import ApiToken, User, format_memory_ref
 from app.schemas import CategoryLiteral, normalize_scope, normalize_tags
 from app.security import constant_time_equals, hash_api_token
@@ -704,8 +704,8 @@ def create_mcp_server(
                 "status": "duplicate_suspected",
                 "similar": dup.similar,
             }
-        except NotFoundError as exc:
-            raise ValueError(str(exc)) from exc
+        except (NotFoundError, ConflictError) as exc:
+            raise ValueError(exc.message) from exc
 
     @mcp.tool(
         title="Update Existing Memory",
@@ -816,8 +816,8 @@ def create_mcp_server(
                     "version": updated.version,
                     "embedding_status": updated.embedding_status,
                 }
-        except NotFoundError as exc:
-            raise ValueError(str(exc)) from exc
+        except (NotFoundError, ConflictError) as exc:
+            raise ValueError(exc.message) from exc
 
     @mcp.tool(
         title="Forget (Soft-Archive) Memory",
@@ -868,8 +868,8 @@ def create_mcp_server(
                     "id": archived.id,
                     "title": archived.title,
                 }
-        except NotFoundError as exc:
-            raise ValueError(str(exc)) from exc
+        except (NotFoundError, ConflictError) as exc:
+            raise ValueError(exc.message) from exc
 
     return mcp
 

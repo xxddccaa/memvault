@@ -51,7 +51,12 @@ export function TaxonomySidebar({
     categoryCounts.set(item.category, item.count);
   }
 
-  const totalForStatus = taxonomy?.status_counts[filters.status] ?? 0;
+  const totalForScopes = filters.category
+    ? (taxonomy?.scopes ?? []).reduce(
+        (sum, item) => sum + (item.filtered_count ?? item.active_count),
+        0,
+      )
+    : (taxonomy?.status_counts[filters.status] ?? 0);
   const topTags = (taxonomy?.tags ?? []).slice(0, 24);
   const visibleTags = (() => {
     if (!filters.tag) {
@@ -147,7 +152,7 @@ export function TaxonomySidebar({
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">全部空间</span>
                 </span>
-                <span className="tabular-nums shrink-0 text-[11px] opacity-80">{totalForStatus}</span>
+                <span className="tabular-nums shrink-0 text-[11px] opacity-80">{totalForScopes}</span>
               </button>
 
               <button

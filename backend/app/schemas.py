@@ -239,6 +239,14 @@ class MemoryCreateRequest(BaseModel):
     def validate_tags(cls, value: list[str]) -> list[str]:
         return normalize_tags(value)
 
+    @field_validator("supersedes_id")
+    @classmethod
+    def normalize_supersedes_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
 
 class MemoryCreateResponse(BaseModel):
     memory: MemoryItem
@@ -315,6 +323,7 @@ class ScopeStat(BaseModel):
     scope: str
     active_count: int
     total_count: int
+    filtered_count: int
 
 
 class CategoryStat(BaseModel):

@@ -10,7 +10,7 @@ from sqlalchemy import Float, String, case, cast, func, null, or_, select, text,
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from app.exceptions import DuplicateSuspectedError, MemVaultError, NotFoundError
+from app.exceptions import ConflictError, DuplicateSuspectedError, MemVaultError, NotFoundError
 from app.models import (
     McpAuditLog,
     Memory,
@@ -71,6 +71,7 @@ class RecallItemScored:
     memory: Memory
     content_included: bool
     scores: RecallScores
+    has_embedding: bool = False
 
 
 @dataclass(slots=True)
@@ -104,7 +105,16 @@ async def _allocate_next_memory_seq(db: AsyncSession, user_id: str) -> int:
     return int(seq_num)
 
 
-def memory_to_item(mem: Memory) -> MemoryItem:
+async def _acquire_user_write_lock(db: AsyncSession, user_id: str) -> None:
+    # Serialize per-user duplicate checks and imports in transaction scope
+    # without holding DB locks across outbound embedding I/O.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(742092, hashtext(:user_id))"),
+        {"user_id": user_id},
+    )
+
+
+def memory_to_item(mem: Memory, *, has_embedding: bool | None = None) -> MemoryItem:
     return MemoryItem(
         id=mem.id,
         ref=format_memory_ref(mem.seq_num),
@@ -117,7 +127,7 @@ def memory_to_item(mem: Memory) -> MemoryItem:
         status=mem.status,  # type: ignore[arg-type]
         superseded_by=mem.superseded_by,
         archive_reason=mem.archive_reason,
-        has_embedding=mem.embedding is not None,
+        has_embedding=has_embedding if has_embedding is not None else (mem.embedding is not None),
         embedding_model=mem.embedding_model,
         recall_count=int(mem.recall_count or 0),
         last_recalled_at=mem.last_recalled_at,
@@ -175,11 +185,11 @@ async def get_memory_insights(
     summary_row = (
         await db.execute(
             select(
-                func.count(Memory.id),
-                func.count(Memory.id).filter(Memory.recall_count > 0),
-                func.count(Memory.id).filter(Memory.recall_count == 0),
+                func.count(Memory.id).filter(Memory.status == "active"),
+                func.count(Memory.id).filter(Memory.status == "active", Memory.recall_count > 0),
+                func.count(Memory.id).filter(Memory.status == "active", Memory.recall_count == 0),
                 func.coalesce(func.sum(Memory.recall_count), 0),
-            ).where(Memory.user_id == user_id, Memory.status == "active")
+            ).where(Memory.user_id == user_id)
         )
     ).one()
 
@@ -204,24 +214,30 @@ async def get_memory_insights(
 
     trimmed_q = func.btrim(McpAuditLog.query_text)
     norm_q = func.lower(trimmed_q)
+    last_miss_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count == 0)
+    last_hit_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count > 0)
     gap_base = (
         select(
             norm_q.label("norm_q"),
             McpAuditLog.scope.label("scope"),
-            func.max(trimmed_q).label("query_text"),
-            func.count(McpAuditLog.id).label("miss_count"),
-            func.max(McpAuditLog.created_at).label("last_seen_at"),
+            func.max(trimmed_q).filter(McpAuditLog.hit_count == 0).label("query_text"),
+            func.count(McpAuditLog.id).filter(McpAuditLog.hit_count == 0).label("miss_count"),
+            last_miss_at.label("last_seen_at"),
         )
         .where(
             McpAuditLog.user_id == user_id,
             McpAuditLog.source == "mcp",
             McpAuditLog.tool_name == "recall_memories",
-            McpAuditLog.hit_count == 0,
             McpAuditLog.status == "ok",
+            McpAuditLog.hit_count.is_not(None),
             McpAuditLog.query_text.is_not(None),
             trimmed_q != "",
         )
         .group_by(norm_q, McpAuditLog.scope)
+        .having(
+            last_miss_at.is_not(None),
+            or_(last_hit_at.is_(None), last_miss_at > last_hit_at),
+        )
         .subquery()
     )
 
@@ -376,10 +392,18 @@ async def create_memory(
     embed_client: EmbeddingClient,
     commit: bool = True,
 ) -> CreateMemoryResult:
-    if supersedes_id:
-        exists_stmt = select(Memory.id).where(*_memory_ref_filter(user_id, supersedes_id))
-        if (await db.execute(exists_stmt)).scalar_one_or_none() is None:
+    cleaned_supersedes_id = supersedes_id.strip() if supersedes_id else None
+    cleaned_supersedes_id = cleaned_supersedes_id or None
+
+    if cleaned_supersedes_id:
+        exists_stmt = select(Memory.id, Memory.status).where(
+            *_memory_ref_filter(user_id, cleaned_supersedes_id)
+        )
+        existing_target = (await db.execute(exists_stmt)).one_or_none()
+        if existing_target is None:
             raise NotFoundError("Memory to supersede was not found")
+        if existing_target.status != "active":
+            raise ConflictError("memory_not_active", "Only active memories can be superseded")
         # Release the read snapshot before the outbound embedding request.
         await db.rollback()
 
@@ -392,22 +416,26 @@ async def create_memory(
     )
     embedding = await embed_client.embed_text(embed_text)
 
-    # Lock order: acquire target memory row lock before incrementing users.next_memory_seq.
+    # Lock order: per-user write lock -> target memory row lock -> users.next_memory_seq update.
+    await _acquire_user_write_lock(db, user_id)
+
     superseded_target: Memory | None = None
-    if supersedes_id:
+    if cleaned_supersedes_id:
         target_stmt = (
             select(Memory)
-            .where(*_memory_ref_filter(user_id, supersedes_id))
+            .where(*_memory_ref_filter(user_id, cleaned_supersedes_id))
             .with_for_update()
             .execution_options(populate_existing=True)
         )
         superseded_target = (await db.execute(target_stmt)).scalar_one_or_none()
         if superseded_target is None:
             raise NotFoundError("Memory to supersede was not found")
+        if superseded_target.status != "active":
+            raise ConflictError("memory_not_active", "Only active memories can be superseded")
 
     # Explicit supersedes_id is the contract's resolution path for near-duplicates,
     # so only reject collisions when creating a fresh unrelated memory without force.
-    if embedding is not None and not force and supersedes_id is None:
+    if embedding is not None and not force and cleaned_supersedes_id is None:
         similar = await _find_similar_same_scope(
             db,
             user_id=user_id,
@@ -929,16 +957,24 @@ async def get_taxonomy(
     norm_category = category.strip() if category and category.strip() else None
     norm_status = status.strip() if status and status.strip() else "active"
 
+    filtered_conditions: list[Any] = []
+    if norm_status != "all":
+        filtered_conditions.append(Memory.status == norm_status)
+    if norm_category is not None:
+        filtered_conditions.append(Memory.category == norm_category)
+
     filtered_count_col = (
-        func.count(Memory.id)
-        if norm_status == "all"
-        else func.count(Memory.id).filter(Memory.status == norm_status)
+        func.count(Memory.id).filter(*filtered_conditions)
+        if filtered_conditions
+        else func.count(Memory.id)
     )
+    active_count_col = func.count(Memory.id).filter(Memory.status == "active")
     scope_stmt = (
         select(
             Memory.scope,
-            filtered_count_col.label("active_count"),
+            active_count_col.label("active_count"),
             func.count(Memory.id).label("total_count"),
+            filtered_count_col.label("filtered_count"),
         )
         .where(Memory.user_id == user_id)
         .group_by(Memory.scope)
@@ -950,10 +986,16 @@ async def get_taxonomy(
                 scope=row.scope,
                 active_count=int(row.active_count),
                 total_count=int(row.total_count),
+                filtered_count=int(row.filtered_count),
             )
             for row in scope_rows
         ),
-        key=lambda s: (0 if s.scope == "global" else 1, -s.active_count, s.scope),
+        key=lambda s: (
+            0 if s.scope == "global" else 1,
+            -s.filtered_count,
+            -s.active_count,
+            s.scope,
+        ),
     )
 
     cat_filters: list[Any] = [Memory.user_id == user_id]
@@ -1213,6 +1255,9 @@ async def import_user_memories(
         for key, _ in embed_targets:
             embeddings_by_key[key] = None
 
+    # Serialize per-user import and create transactions before locking matching keys.
+    await _acquire_user_write_lock(db, user_id)
+
     # Re-query and lock rows by current conflict key so concurrent renames committed during
     # embedding computation are never matched or overwritten.
     lock_stmt = (
@@ -1303,6 +1348,8 @@ async def import_user_memories(
             existing_mem.tags = list(item.tags)
             existing_mem.pinned = bool(item.pinned)
             existing_mem.status = item.status
+            if item.status != "superseded":
+                existing_mem.superseded_by = None
             existing_mem.archive_reason = item.archive_reason
             existing_mem.updated_at = func.clock_timestamp()  # type: ignore[assignment]
             if item.status == "active":
@@ -1330,13 +1377,20 @@ async def import_user_memories(
     )
 
 
-async def reembed_user_memories(
+async def reembed_memories(
     db: AsyncSession,
     *,
-    user_id: str,
     embed_client: EmbeddingClient,
+    user_id: str | None = None,
+    reembed_all: bool = False,
     batch_size: int = 32,
 ) -> MemoryReembedResponse:
+    base_filters: list[Any] = [Memory.status == "active"]
+    if user_id is not None:
+        base_filters.append(Memory.user_id == user_id)
+    if not reembed_all:
+        base_filters.append(Memory.embedding.is_(None))
+
     pending_stmt = (
         select(
             Memory.id,
@@ -1346,11 +1400,7 @@ async def reembed_user_memories(
             Memory.title,
             Memory.content,
         )
-        .where(
-            Memory.user_id == user_id,
-            Memory.status == "active",
-            Memory.embedding.is_(None),
-        )
+        .where(*base_filters)
         .order_by(Memory.updated_at.asc(), Memory.id.asc())
     )
     rows = (await db.execute(pending_stmt)).all()
@@ -1396,14 +1446,10 @@ async def reembed_user_memories(
             continue
 
         batch_ids = [row.id for row in batch]
+        lock_filters: list[Any] = [Memory.id.in_(batch_ids), *base_filters]
         lock_stmt = (
             select(Memory)
-            .where(
-                Memory.user_id == user_id,
-                Memory.id.in_(batch_ids),
-                Memory.status == "active",
-                Memory.embedding.is_(None),
-            )
+            .where(*lock_filters)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -1421,11 +1467,10 @@ async def reembed_user_memories(
             succeeded += 1
         await db.commit()
 
-    remaining_stmt = select(func.count(Memory.id)).where(
-        Memory.user_id == user_id,
-        Memory.status == "active",
-        Memory.embedding.is_(None),
-    )
+    remaining_filters: list[Any] = [Memory.status == "active", Memory.embedding.is_(None)]
+    if user_id is not None:
+        remaining_filters.append(Memory.user_id == user_id)
+    remaining_stmt = select(func.count(Memory.id)).where(*remaining_filters)
     remaining = int((await db.execute(remaining_stmt)).scalar_one())
     return MemoryReembedResponse(
         configured=True,
@@ -1433,6 +1478,22 @@ async def reembed_user_memories(
         succeeded=succeeded,
         failed=failed,
         remaining=remaining,
+    )
+
+
+async def reembed_user_memories(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    embed_client: EmbeddingClient,
+    batch_size: int = 32,
+) -> MemoryReembedResponse:
+    return await reembed_memories(
+        db,
+        user_id=user_id,
+        reembed_all=False,
+        embed_client=embed_client,
+        batch_size=batch_size,
     )
 
 
@@ -1504,11 +1565,19 @@ async def hybrid_recall(
         recency_score = 1.0 / (1.0 + age_days / 90.0)
         return tag_overlap, scope_bonus, pinned_bonus, recency_score
 
+    has_embedding_expr = Memory.embedding.is_not(None).label("has_embedding")
+
     if not cleaned_query:
-        stmt = select(Memory).where(*filters)
-        candidates = list((await db.execute(stmt)).scalars().all())
-        ranked_browse: list[tuple[tuple[Any, ...], Memory, RecallScores]] = []
-        for mem in candidates:
+        stmt = select(Memory, has_embedding_expr).options(defer(Memory.embedding)).where(*filters)
+        if not query_tag_set:
+            stmt = stmt.order_by(Memory.pinned.desc(), Memory.updated_at.desc()).limit(
+                bounded_limit
+            )
+        browse_rows = (await db.execute(stmt)).all()
+        ranked_browse: list[tuple[tuple[Any, ...], Memory, bool, RecallScores]] = []
+        for row in browse_rows:
+            mem: Memory = row[0]
+            has_emb = bool(row.has_embedding)
             tag_overlap, scope_bonus, pinned_bonus, recency_score = _compute_common_signals(mem)
             final_score = round(
                 (1.0 if mem.pinned else 0.0)
@@ -1526,6 +1595,7 @@ async def hybrid_recall(
                 (
                     sort_key,
                     mem,
+                    has_emb,
                     RecallScores(
                         final_score=final_score,
                         semantic_score=0.0,
@@ -1547,8 +1617,9 @@ async def hybrid_recall(
                 memory=mem,
                 content_included=idx < bounded_full_limit,
                 scores=scores,
+                has_embedding=has_emb,
             )
-            for idx, (_, mem, scores) in enumerate(selected)
+            for idx, (_, mem, has_emb, scores) in enumerate(selected)
         ]
         embedding_used = False
     else:
@@ -1581,12 +1652,17 @@ async def hybrid_recall(
             ),
         ).label("keyword_score")
 
-        stmt = select(Memory, semantic_expr, keyword_expr).where(*filters)
+        stmt = (
+            select(Memory, semantic_expr, keyword_expr, has_embedding_expr)
+            .options(defer(Memory.embedding))
+            .where(*filters)
+        )
         rows = (await db.execute(stmt)).all()
 
         records: list[dict[str, Any]] = []
         for row in rows:
-            mem: Memory = row[0]
+            mem = row[0]
+            has_emb = bool(row.has_embedding)
             raw_sem = row.semantic_score
             sem_score = float(raw_sem) if (embedding_used and raw_sem is not None) else 0.0
             has_sem = embedding_used and raw_sem is not None and math.isfinite(sem_score)
@@ -1602,6 +1678,7 @@ async def hybrid_recall(
             records.append(
                 {
                     "mem": mem,
+                    "has_embedding": has_emb,
                     "has_sem": has_sem,
                     "semantic_score": sem_score,
                     "keyword_score": kw_score,
@@ -1631,7 +1708,7 @@ async def hybrid_recall(
         for rank, rec in enumerate(kw_sorted, start=1):
             rec["keyword_rank"] = rank
 
-        scored: list[tuple[float, float, Memory, RecallScores]] = []
+        scored: list[tuple[float, float, Memory, bool, RecallScores]] = []
         for rec in records:
             sem_rank = rec["semantic_rank"]
             kw_rank = rec["keyword_rank"]
@@ -1654,6 +1731,7 @@ async def hybrid_recall(
                     final_score,
                     mem.updated_at.timestamp(),
                     mem,
+                    bool(rec["has_embedding"]),
                     RecallScores(
                         final_score=final_score,
                         semantic_score=round(rec["semantic_score"], 4),
@@ -1676,8 +1754,9 @@ async def hybrid_recall(
                 memory=mem,
                 content_included=idx < bounded_full_limit,
                 scores=scores,
+                has_embedding=has_emb,
             )
-            for idx, (_, _, mem, scores) in enumerate(selected)
+            for idx, (_, _, mem, has_emb, scores) in enumerate(selected)
         ]
 
     latency_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
@@ -1719,7 +1798,7 @@ def recall_result_to_debug_items(result: RecallResult) -> list[RecallDebugResult
     return [
         RecallDebugResult(
             rank=item.rank,
-            memory=memory_to_item(item.memory),
+            memory=memory_to_item(item.memory, has_embedding=item.has_embedding),
             content_included_in_mcp=item.content_included,
             scores=item.scores,
         )
