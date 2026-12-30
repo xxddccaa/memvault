@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Eye, PenLine, Pin, X } from 'lucide-react';
 import type {
   MemoryCategory,
+  MemoryDraftPreset,
   MemoryItem,
   SimilarMemory,
   TaxonomyTag,
@@ -35,6 +36,7 @@ export interface MemoryFormValues {
 export interface MemoryEditorProps {
   mode: 'create' | 'edit';
   initialMemory?: MemoryItem;
+  initialDraft?: MemoryDraftPreset;
   defaultScope?: string;
   availableScopes: string[];
   suggestedTags: TaxonomyTag[];
@@ -52,6 +54,7 @@ const CUSTOM_SCOPE_OPTION = '__custom__';
 export function MemoryEditor({
   mode,
   initialMemory,
+  initialDraft,
   defaultScope,
   availableScopes,
   suggestedTags,
@@ -67,7 +70,7 @@ export function MemoryEditor({
     new Set(['global', ...availableScopes, ...(initialMemory ? [initialMemory.scope] : [])]),
   );
 
-  const initialScope = initialMemory?.scope ?? defaultScope ?? 'global';
+  const initialScope = initialMemory?.scope ?? initialDraft?.scope ?? defaultScope ?? 'global';
   const [scopeSelect, setScopeSelect] = useState<string>(
     baseScopes.includes(initialScope) ? initialScope : CUSTOM_SCOPE_OPTION,
   );
@@ -77,8 +80,8 @@ export function MemoryEditor({
   const [category, setCategory] = useState<MemoryCategory>(
     initialMemory?.category ?? 'decision',
   );
-  const [title, setTitle] = useState(initialMemory?.title ?? '');
-  const [content, setContent] = useState(initialMemory?.content ?? '');
+  const [title, setTitle] = useState(initialMemory?.title ?? initialDraft?.title ?? '');
+  const [content, setContent] = useState(initialMemory?.content ?? initialDraft?.content ?? '');
   const [tags, setTags] = useState<string[]>(initialMemory?.tags ?? []);
   const [tagDraft, setTagDraft] = useState('');
   const [pinned, setPinned] = useState<boolean>(initialMemory?.pinned ?? false);

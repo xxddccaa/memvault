@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Float, String, case, cast, func, null, or_, select, text, tuple_, update
@@ -12,6 +12,7 @@ from sqlalchemy.orm import defer
 
 from app.exceptions import DuplicateSuspectedError, MemVaultError, NotFoundError
 from app.models import (
+    McpAuditLog,
     Memory,
     MemoryRevision,
     User,
@@ -27,6 +28,9 @@ from app.schemas import (
     MemoryExportItem,
     MemoryExportRevision,
     MemoryImportResponse,
+    MemoryInsightItem,
+    MemoryInsightsResponse,
+    MemoryInsightsSummary,
     MemoryItem,
     MemoryReembedResponse,
     PinnedMemorySummary,
@@ -36,6 +40,7 @@ from app.schemas import (
     StatusCounts,
     TagStat,
     TaxonomyResponse,
+    ZeroHitGapItem,
     normalize_scope,
     normalize_tags,
 )
@@ -114,8 +119,174 @@ def memory_to_item(mem: Memory) -> MemoryItem:
         archive_reason=mem.archive_reason,
         has_embedding=mem.embedding is not None,
         embedding_model=mem.embedding_model,
+        recall_count=int(mem.recall_count or 0),
+        last_recalled_at=mem.last_recalled_at,
         created_at=mem.created_at,
         updated_at=mem.updated_at,
+    )
+
+
+def _memory_to_insight_item(mem: Memory) -> MemoryInsightItem:
+    return MemoryInsightItem(
+        id=mem.id,
+        ref=format_memory_ref(mem.seq_num),
+        scope=mem.scope,
+        category=mem.category,  # type: ignore[arg-type]
+        title=mem.title,
+        tags=list(mem.tags or []),
+        pinned=bool(mem.pinned),
+        recall_count=int(mem.recall_count or 0),
+        last_recalled_at=mem.last_recalled_at,
+        created_at=mem.created_at,
+        updated_at=mem.updated_at,
+    )
+
+
+async def record_memory_recalls(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    memory_ids: list[str],
+    commit: bool = True,
+) -> None:
+    unique_ids = list(dict.fromkeys(mid for mid in memory_ids if mid))
+    if not unique_ids:
+        return
+    # Update recall telemetry without touching updated_at so edit recency stays accurate.
+    await db.execute(
+        update(Memory)
+        .where(Memory.user_id == user_id, Memory.id.in_(unique_ids))
+        .values(
+            recall_count=Memory.recall_count + 1,
+            last_recalled_at=func.now(),
+        )
+    )
+    if commit:
+        await db.commit()
+
+
+async def get_memory_insights(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    dormant_days: int = 30,
+    limit: int = 15,
+) -> MemoryInsightsResponse:
+    summary_row = (
+        await db.execute(
+            select(
+                func.count(Memory.id),
+                func.count(Memory.id).filter(Memory.recall_count > 0),
+                func.count(Memory.id).filter(Memory.recall_count == 0),
+                func.coalesce(func.sum(Memory.recall_count), 0),
+            ).where(Memory.user_id == user_id, Memory.status == "active")
+        )
+    ).one()
+
+    top_rows = (
+        await db.execute(
+            select(Memory)
+            .options(defer(Memory.embedding), defer(Memory.content))
+            .where(
+                Memory.user_id == user_id,
+                Memory.status == "active",
+                Memory.recall_count > 0,
+            )
+            .order_by(
+                Memory.recall_count.desc(),
+                Memory.last_recalled_at.desc().nulls_last(),
+                Memory.updated_at.desc(),
+                Memory.id.asc(),
+            )
+            .limit(limit)
+        )
+    ).scalars().all()
+
+    trimmed_q = func.btrim(McpAuditLog.query_text)
+    norm_q = func.lower(trimmed_q)
+    gap_base = (
+        select(
+            norm_q.label("norm_q"),
+            McpAuditLog.scope.label("scope"),
+            func.max(trimmed_q).label("query_text"),
+            func.count(McpAuditLog.id).label("miss_count"),
+            func.max(McpAuditLog.created_at).label("last_seen_at"),
+        )
+        .where(
+            McpAuditLog.user_id == user_id,
+            McpAuditLog.source == "mcp",
+            McpAuditLog.tool_name == "recall_memories",
+            McpAuditLog.hit_count == 0,
+            McpAuditLog.status == "ok",
+            McpAuditLog.query_text.is_not(None),
+            trimmed_q != "",
+        )
+        .group_by(norm_q, McpAuditLog.scope)
+        .subquery()
+    )
+
+    zero_hit_query_count = int(
+        (await db.execute(select(func.count()).select_from(gap_base))).scalar_one()
+    )
+    gap_rows = (
+        await db.execute(
+            select(
+                gap_base.c.query_text,
+                gap_base.c.scope,
+                gap_base.c.miss_count,
+                gap_base.c.last_seen_at,
+            )
+            .order_by(gap_base.c.miss_count.desc(), gap_base.c.last_seen_at.desc())
+            .limit(limit)
+        )
+    ).all()
+
+    dormant_stmt = (
+        select(Memory)
+        .options(defer(Memory.embedding), defer(Memory.content))
+        .where(Memory.user_id == user_id, Memory.status == "active")
+    )
+    if dormant_days <= 0:
+        dormant_stmt = dormant_stmt.where(Memory.recall_count == 0)
+    else:
+        cutoff = datetime.now(UTC) - timedelta(days=dormant_days)
+        dormant_stmt = dormant_stmt.where(
+            or_(
+                (Memory.last_recalled_at.is_(None)) & (Memory.created_at <= cutoff),
+                (Memory.last_recalled_at.is_not(None)) & (Memory.last_recalled_at <= cutoff),
+            )
+        )
+
+    dormant_rows = (
+        await db.execute(
+            dormant_stmt.order_by(
+                Memory.pinned.asc(),
+                func.coalesce(Memory.last_recalled_at, Memory.created_at).asc(),
+                Memory.id.asc(),
+            ).limit(limit)
+        )
+    ).scalars().all()
+
+    return MemoryInsightsResponse(
+        dormant_days=dormant_days,
+        summary=MemoryInsightsSummary(
+            active_count=int(summary_row[0] or 0),
+            recalled_active_count=int(summary_row[1] or 0),
+            never_recalled_active_count=int(summary_row[2] or 0),
+            total_recall_hits=int(summary_row[3] or 0),
+            zero_hit_query_count=zero_hit_query_count,
+        ),
+        top_recalled=[_memory_to_insight_item(mem) for mem in top_rows],
+        zero_hit_gaps=[
+            ZeroHitGapItem(
+                query_text=str(row[0]),
+                scope=row[1],
+                miss_count=int(row[2]),
+                last_seen_at=row[3],
+            )
+            for row in gap_rows
+        ],
+        dormant_memories=[_memory_to_insight_item(mem) for mem in dormant_rows],
     )
 
 

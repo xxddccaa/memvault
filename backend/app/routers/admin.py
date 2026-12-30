@@ -14,6 +14,7 @@ from app.models import ApiToken, InviteCode, Memory, User, new_invite_id
 from app.schemas import (
     AdminUserItem,
     AdminUserListResponse,
+    AdminUserResetPasswordResponse,
     AdminUserSingleResponse,
     InviteCodeCreateRequest,
     InviteCodeCreateResponse,
@@ -22,7 +23,13 @@ from app.schemas import (
     InviteCodeRevealResponse,
     InviteCodeSingleResponse,
 )
-from app.security import decrypt_invite_code, encrypt_invite_code, generate_invite_code
+from app.security import (
+    decrypt_invite_code,
+    encrypt_invite_code,
+    generate_invite_code,
+    generate_temporary_password,
+    hash_password,
+)
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -335,9 +342,37 @@ async def disable_user(
 
     if target.status != "disabled":
         target.status = "disabled"
+        target.session_version += 1
         await db.commit()
         await db.refresh(target)
     return AdminUserSingleResponse(user=await _serialize_admin_user(db, target))
+
+
+@router.post("/users/{user_id}/reset-password", response_model=AdminUserResetPasswordResponse)
+async def reset_user_password(
+    user_id: str,
+    response: Response,
+    admin: User = Depends(get_admin_user),
+    db: AsyncSession = Depends(get_db),
+) -> AdminUserResetPasswordResponse:
+    response.headers["Cache-Control"] = "no-store"
+    target = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if target is None:
+        raise NotFoundError("User not found")
+    if target.id == admin.id or target.is_admin:
+        raise ForbiddenError("Cannot reset an administrator password from user management")
+    if target.status == "pending":
+        raise ConflictError("user_pending", "Approve or reject pending registrations first")
+
+    temporary_password = generate_temporary_password()
+    target.password_hash = hash_password(temporary_password)
+    target.session_version += 1
+    await db.commit()
+    await db.refresh(target)
+    return AdminUserResetPasswordResponse(
+        user=await _serialize_admin_user(db, target),
+        temporary_password=temporary_password,
+    )
 
 
 @router.post("/users/{user_id}/enable", response_model=AdminUserSingleResponse)

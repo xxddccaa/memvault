@@ -10,6 +10,7 @@ import { AlertCircle, BookOpen, Plus } from 'lucide-react';
 import { ApiError, api, isDuplicateSuspectedError } from '../api/client';
 import type {
   MemoryBackupPayload,
+  MemoryDraftPreset,
   MemoryImportConflictMode,
   MemoryItem,
   SimilarMemory,
@@ -30,6 +31,8 @@ import {
 export interface WorkspacePageProps {
   initialMemoryId?: string | null;
   onConsumeInitialMemory?: () => void;
+  initialCreateDraft?: MemoryDraftPreset | null;
+  onConsumeInitialCreateDraft?: () => void;
   hasSessionError?: boolean;
 }
 
@@ -80,7 +83,7 @@ function parseBackupJson(rawText: string): { payload?: MemoryBackupPayload; erro
 
 type EditorState =
   | { mode: 'closed' }
-  | { mode: 'create'; sessionId: number }
+  | { mode: 'create'; sessionId: number; initialDraft?: MemoryDraftPreset }
   | { mode: 'edit'; sessionId: number; memoryId: string; snapshot: MemoryItem };
 
 function buildMemoryPatch(snapshot: MemoryItem, values: MemoryFormValues): UpdateMemoryPayload {
@@ -115,6 +118,8 @@ function buildMemoryPatch(snapshot: MemoryItem, values: MemoryFormValues): Updat
 export function WorkspacePage({
   initialMemoryId,
   onConsumeInitialMemory,
+  initialCreateDraft,
+  onConsumeInitialCreateDraft,
   hasSessionError = false,
 }: WorkspacePageProps) {
   const queryClient = useQueryClient();
@@ -171,10 +176,10 @@ export function WorkspacePage({
   const editorStateRef = useRef<EditorState>(editorState);
   editorStateRef.current = editorState;
 
-  const openCreateEditor = useCallback(() => {
+  const openCreateEditor = useCallback((initialDraft?: MemoryDraftPreset) => {
     const sessionId = nextEditorSessionIdRef.current++;
     activeEditorSessionIdRef.current = sessionId;
-    setEditorState({ mode: 'create', sessionId });
+    setEditorState({ mode: 'create', sessionId, initialDraft });
   }, []);
 
   const openEditEditor = useCallback((snapshot: MemoryItem) => {
@@ -212,6 +217,16 @@ export function WorkspacePage({
       onConsumeInitialMemory?.();
     }
   }, [initialMemoryId, onConsumeInitialMemory, closeEditor]);
+
+  useEffect(() => {
+    if (initialCreateDraft) {
+      setSubmitError(null);
+      setDuplicateSimilar(null);
+      openCreateEditor(initialCreateDraft);
+      setMobileShowingDetail(true);
+      onConsumeInitialCreateDraft?.();
+    }
+  }, [initialCreateDraft, onConsumeInitialCreateDraft, openCreateEditor]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -804,6 +819,7 @@ export function WorkspacePage({
           <MemoryEditor
             key={`create-${editorState.sessionId}`}
             mode="create"
+            initialDraft={editorState.initialDraft}
             defaultScope={filters.scope ?? 'global'}
             availableScopes={availableScopes}
             suggestedTags={suggestedTags}

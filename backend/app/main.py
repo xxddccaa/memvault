@@ -20,7 +20,7 @@ from app.routers import admin, audit, auth, health, memories, recall, taxonomy, 
 from app.services.embedding import EmbeddingClient, get_embedding_client
 
 _SECRET_REVEAL_PATH_RE = re.compile(
-    r"^/api/v1/(?:tokens/[^/]+/reveal|admin/invites/[^/]+/reveal)/?$"
+    r"^/api/v1/(?:tokens/[^/]+/reveal|admin/invites/[^/]+/reveal|admin/users/[^/]+/reset-password)/?$"
 )
 
 
@@ -29,6 +29,7 @@ def _is_token_reveal_request(request: Request) -> bool:
     if getattr(route, "path", None) in {
         "/api/v1/tokens/{token_id}/reveal",
         "/api/v1/admin/invites/{invite_id}/reveal",
+        "/api/v1/admin/users/{user_id}/reset-password",
     }:
         return True
     return bool(_SECRET_REVEAL_PATH_RE.match(request.url.path))

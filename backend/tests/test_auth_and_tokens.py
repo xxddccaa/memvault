@@ -1137,3 +1137,266 @@ async def test_admin_invite_approval_disable_delete_and_mcp_enforcement(app_fact
                     assert bob_mems == 0
             finally:
                 await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_self_service_password_change_and_admin_reset_invalidate_old_sessions(
+    app_factory,
+) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        admin_dev1, admin_user = await create_user_client(
+            app, "pw_admin", password="InitialAdminPass1!"
+        )
+        bob_client, bob_user = await create_user_client(
+            app, "pw_member", password="InitialMemberPass1!"
+        )
+        admin_dev2 = AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8200"
+        )
+        bob_fresh = AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8200"
+        )
+        try:
+            # Second device logs in as admin.
+            dev2_login = await admin_dev2.post(
+                "/api/v1/auth/login",
+                json={"username": "pw_admin", "password": "InitialAdminPass1!"},
+            )
+            assert dev2_login.status_code == 200
+            assert (await admin_dev2.get("/api/v1/auth/me")).status_code == 200
+
+            # Wrong current password fails with 400 and keeps existing sessions intact.
+            wrong_cp = await admin_dev1.post(
+                "/api/v1/auth/change-password",
+                json={
+                    "current_password": "WrongPassword1!",
+                    "new_password": "UpdatedAdminPass2!",
+                },
+            )
+            assert wrong_cp.status_code == 400
+            assert wrong_cp.json()["error"]["code"] == "invalid_current_password"
+            assert (await admin_dev2.get("/api/v1/auth/me")).status_code == 200
+
+            # Valid self-service password change keeps device 1 signed in and kicks out device 2.
+            ok_cp = await admin_dev1.post(
+                "/api/v1/auth/change-password",
+                json={
+                    "current_password": "InitialAdminPass1!",
+                    "new_password": "UpdatedAdminPass2!",
+                },
+            )
+            assert ok_cp.status_code == 200
+            assert (await admin_dev1.get("/api/v1/auth/me")).status_code == 200
+            assert (await admin_dev2.get("/api/v1/auth/me")).status_code == 401
+
+            # Old password rejected, new password accepted.
+            assert (
+                await admin_dev2.post(
+                    "/api/v1/auth/login",
+                    json={"username": "pw_admin", "password": "InitialAdminPass1!"},
+                )
+            ).status_code == 401
+            assert (
+                await admin_dev2.post(
+                    "/api/v1/auth/login",
+                    json={"username": "pw_admin", "password": "UpdatedAdminPass2!"},
+                )
+            ).status_code == 200
+
+            # Admin cannot reset own password via admin reset endpoint.
+            self_reset = await admin_dev1.post(
+                f"/api/v1/admin/users/{admin_user['id']}/reset-password"
+            )
+            assert self_reset.status_code == 403
+            assert self_reset.headers.get("cache-control") == "no-store"
+
+            # Admin resets Bob's password -> no-store temporary password and old session kicked.
+            assert (await bob_client.get("/api/v1/auth/me")).status_code == 200
+            reset_resp = await admin_dev1.post(
+                f"/api/v1/admin/users/{bob_user['id']}/reset-password"
+            )
+            assert reset_resp.status_code == 200
+            assert reset_resp.headers.get("cache-control") == "no-store"
+            temp_pw = reset_resp.json()["temporary_password"]
+            assert len(temp_pw) >= 16
+
+            assert (await bob_client.get("/api/v1/auth/me")).status_code == 401
+            assert (
+                await bob_fresh.post(
+                    "/api/v1/auth/login",
+                    json={"username": "pw_member", "password": "InitialMemberPass1!"},
+                )
+            ).status_code == 401
+            assert (
+                await bob_fresh.post(
+                    "/api/v1/auth/login",
+                    json={"username": "pw_member", "password": temp_pw},
+                )
+            ).status_code == 200
+
+            # Disabling Bob bumps session_version so pre-disable cookies stay dead after re-enable.
+            assert (
+                await admin_dev1.post(f"/api/v1/admin/users/{bob_user['id']}/disable")
+            ).status_code == 200
+            assert (
+                await admin_dev1.post(f"/api/v1/admin/users/{bob_user['id']}/enable")
+            ).status_code == 200
+            assert (await bob_fresh.get("/api/v1/auth/me")).status_code == 401
+        finally:
+            await admin_dev1.aclose()
+            await admin_dev2.aclose()
+            await bob_client.aclose()
+            await bob_fresh.aclose()
+
+
+@pytest.mark.asyncio
+async def test_memory_insights_tracks_mcp_recalls_zero_hit_gaps_and_dormant_memories(
+    app_factory,
+) -> None:
+    app, _ = app_factory()
+    engine = create_async_engine(_get_test_database_url(), poolclass=NullPool)
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "insights_alice")
+        bob, _ = await create_user_client(app, "insights_bob")
+        try:
+            m1 = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "pitfall",
+                        "title": "Local proxy bypass rule for Docker",
+                        "content": "Always set NO_PROXY for intra-compose services.",
+                        "tags": ["proxy", "docker"],
+                    },
+                )
+            ).json()["memory"]
+            m2 = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "project:acme-web",
+                        "category": "decision",
+                        "title": "Iframe sandbox CSP headers",
+                        "content": "Allow sandboxed iframe previews with strict CSP.",
+                        "tags": ["csp", "sandbox"],
+                    },
+                )
+            ).json()["memory"]
+            m3 = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "fact",
+                        "title": "Legacy unused deployment note",
+                        "content": "Old deployment checklist never recalled.",
+                        "tags": ["legacy"],
+                    },
+                )
+            ).json()["memory"]
+
+            # Backdate M-3 so it qualifies as >30-day dormant.
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("UPDATE memories SET created_at = :old WHERE id = :mid"),
+                    {"old": datetime.now(UTC) - timedelta(days=45), "mid": m3["id"]},
+                )
+
+            # Web debug recall playground must not inflate real MCP recall_count.
+            dbg = await alice.post(
+                "/api/v1/recall/debug",
+                json={"query": "proxy docker", "scope": "global", "limit": 5},
+            )
+            assert dbg.status_code == 200
+            initial_insights = (await alice.get("/api/v1/memories/insights")).json()
+            assert initial_insights["summary"]["total_recall_hits"] == 0
+            assert initial_insights["top_recalled"] == []
+
+            # Issue MCP token for Alice and run recall_memories + get_memories + zero-hit queries.
+            tok = (await alice.post("/api/v1/tokens", json={"name": "insights-cli"})).json()[
+                "plaintext_token"
+            ]
+            mcp_headers = {
+                "Authorization": f"Bearer {tok}",
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            }
+
+            async def _mcp_call(req_id: int, tool: str, arguments: dict) -> dict:
+                resp = await alice.post(
+                    "/mcp",
+                    headers=mcp_headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "method": "tools/call",
+                        "params": {"name": tool, "arguments": arguments},
+                    },
+                )
+                assert resp.status_code == 200, resp.text
+                return resp.json()
+
+            await _mcp_call(
+                1,
+                "recall_memories",
+                {"query": "proxy docker", "scope": "global", "limit": 1},
+            )
+            await _mcp_call(2, "get_memories", {"ids": [m1["ref"]]})
+            # Repeated zero-hit query (strict_tags with an unknown tag ensures 0 hits).
+            await _mcp_call(
+                3,
+                "recall_memories",
+                {
+                    "query": "redis cluster failover",
+                    "scope": "project:acme-web",
+                    "tags": ["nonexistent-gap-tag"],
+                    "strict_tags": True,
+                },
+            )
+            await _mcp_call(
+                4,
+                "recall_memories",
+                {
+                    "query": "  Redis Cluster Failover  ",
+                    "scope": "project:acme-web",
+                    "tags": ["nonexistent-gap-tag"],
+                    "strict_tags": True,
+                },
+            )
+
+            insights = (await alice.get("/api/v1/memories/insights?dormant_days=30")).json()
+            assert insights["summary"]["active_count"] == 3
+            assert insights["summary"]["recalled_active_count"] == 1
+            assert insights["summary"]["never_recalled_active_count"] == 2
+            assert insights["summary"]["total_recall_hits"] == 2
+            assert insights["summary"]["zero_hit_query_count"] == 1
+
+            assert len(insights["top_recalled"]) == 1
+            assert insights["top_recalled"][0]["id"] == m1["id"]
+            assert insights["top_recalled"][0]["recall_count"] == 2
+            assert insights["top_recalled"][0]["last_recalled_at"] is not None
+
+            assert len(insights["zero_hit_gaps"]) == 1
+            assert insights["zero_hit_gaps"][0]["miss_count"] == 2
+            assert insights["zero_hit_gaps"][0]["scope"] == "project:acme-web"
+            assert insights["zero_hit_gaps"][0]["query_text"].lower() == "redis cluster failover"
+
+            dormant_ids_30 = [item["id"] for item in insights["dormant_memories"]]
+            assert dormant_ids_30 == [m3["id"]]
+
+            insights_zero = (await alice.get("/api/v1/memories/insights?dormant_days=0")).json()
+            dormant_ids_0 = {item["id"] for item in insights_zero["dormant_memories"]}
+            assert dormant_ids_0 == {m2["id"], m3["id"]}
+
+            # Bob must see strictly empty isolated insights.
+            bob_insights = (await bob.get("/api/v1/memories/insights?dormant_days=0")).json()
+            assert bob_insights["summary"]["active_count"] == 0
+            assert bob_insights["top_recalled"] == []
+            assert bob_insights["zero_hit_gaps"] == []
+            assert bob_insights["dormant_memories"] == []
+        finally:
+            await engine.dispose()
+            await alice.aclose()
+            await bob.aclose()

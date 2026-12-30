@@ -16,6 +16,10 @@ _SESSION_SALT = "memvault-session-v1"
 _TOKEN_ENC_DOMAIN = "memvault-token-enc-v1:"
 _INVITE_ENC_DOMAIN = "memvault-invite-enc-v1:"
 _INVITE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_TEMP_PW_LOWER = "abcdefghjkmnpqrstuvwxyz"
+_TEMP_PW_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_TEMP_PW_DIGITS = "23456789"
+_TEMP_PW_ALL = _TEMP_PW_LOWER + _TEMP_PW_UPPER + _TEMP_PW_DIGITS
 
 _password_hasher = PasswordHasher()
 
@@ -39,11 +43,11 @@ def _session_serializer(secret_key: str) -> URLSafeTimedSerializer:
     )
 
 
-def create_session_token(user_id: str, secret_key: str) -> str:
-    return _session_serializer(secret_key).dumps({"uid": user_id})
+def create_session_token(user_id: str, secret_key: str, session_version: int = 1) -> str:
+    return _session_serializer(secret_key).dumps({"uid": user_id, "sv": int(session_version)})
 
 
-def verify_session_token(token: str, secret_key: str) -> str | None:
+def verify_session_token(token: str, secret_key: str) -> tuple[str, int] | None:
     if not token:
         return None
     try:
@@ -51,8 +55,26 @@ def verify_session_token(token: str, secret_key: str) -> str | None:
     except (BadSignature, SignatureExpired):
         return None
     if isinstance(data, dict) and isinstance(data.get("uid"), str) and data["uid"]:
-        return data["uid"]
+        raw_sv = data.get("sv", 1)
+        if isinstance(raw_sv, int) and not isinstance(raw_sv, bool) and raw_sv >= 1:
+            return data["uid"], raw_sv
     return None
+
+
+def generate_temporary_password(length: int = 16) -> str:
+    """Generate a high-entropy unambiguous alphanumeric temporary password."""
+    target_len = max(12, length)
+    chars = [
+        secrets.choice(_TEMP_PW_LOWER),
+        secrets.choice(_TEMP_PW_UPPER),
+        secrets.choice(_TEMP_PW_DIGITS),
+        *(secrets.choice(_TEMP_PW_ALL) for _ in range(target_len - 3)),
+    ]
+    # Fisher-Yates shuffle using CSPRNG so required classes are not positionally predictable.
+    for idx in range(len(chars) - 1, 0, -1):
+        swap_idx = secrets.randbelow(idx + 1)
+        chars[idx], chars[swap_idx] = chars[swap_idx], chars[idx]
+    return "".join(chars)
 
 
 def generate_api_token() -> tuple[str, str, str]:

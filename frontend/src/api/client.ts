@@ -1,6 +1,7 @@
 import { onlineManager } from '@tanstack/react-query';
 import type {
   AdminUserListResponse,
+  AdminUserResetPasswordResponse,
   AdminUserSingleResponse,
   ApiErrorEnvelope,
   AuditListParams,
@@ -24,6 +25,7 @@ import type {
   MemoryDetailResponse,
   MemoryImportPayload,
   MemoryImportResponse,
+  MemoryInsightsResponse,
   MemoryReembedResponse,
   RecallDebugRequest,
   RecallDebugResponse,
@@ -284,6 +286,16 @@ export const api = {
     return apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
   },
 
+  changePassword(currentPassword: string, newPassword: string): Promise<AuthResponse> {
+    return apiFetch<AuthResponse>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: {
+        current_password: currentPassword,
+        new_password: newPassword,
+      },
+    });
+  },
+
   getTaxonomy(signal?: AbortSignal): Promise<TaxonomyResponse> {
     return apiFetch<TaxonomyResponse>('/api/v1/taxonomy', { signal });
   },
@@ -361,6 +373,17 @@ export const api = {
     return apiFetch<MemoryReembedResponse>('/api/v1/memories/reembed', {
       method: 'POST',
     });
+  },
+
+  getMemoryInsights(
+    params: { dormant_days?: number; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<MemoryInsightsResponse> {
+    const qs = buildQuery({
+      dormant_days: params.dormant_days,
+      limit: params.limit,
+    });
+    return apiFetch<MemoryInsightsResponse>(`/api/v1/memories/insights${qs}`, { signal });
   },
 
   recallDebug(payload: RecallDebugRequest): Promise<RecallDebugResponse> {
@@ -457,5 +480,12 @@ export const api = {
     return apiFetch<void>(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+  },
+
+  resetAdminUserPassword(id: string): Promise<AdminUserResetPasswordResponse> {
+    return apiFetch<AdminUserResetPasswordResponse>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`,
+      { method: 'POST' },
+    );
   },
 };

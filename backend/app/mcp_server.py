@@ -511,6 +511,12 @@ def create_mcp_server(
                 limit=limit,
                 full_content_limit=full_content_limit,
             )
+            if res.items:
+                await memory_service.record_memory_recalls(
+                    db,
+                    user_id=ctx.user_id,
+                    memory_ids=[item.memory.id for item in res.items],
+                )
         state.hit_count = res.mcp_payload["total_returned"]
         return res.mcp_payload
 
@@ -552,6 +558,12 @@ def create_mcp_server(
                 user_id=ctx.user_id,
                 ids=ids,
             )
+            if items:
+                await memory_service.record_memory_recalls(
+                    db,
+                    user_id=ctx.user_id,
+                    memory_ids=[str(item["id"]) for item in items],
+                )
         state.hit_count = len(items)
         return {"items": items, "missing_ids": missing_ids}
 

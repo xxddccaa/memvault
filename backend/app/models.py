@@ -81,6 +81,10 @@ class User(Base):
             "status IN ('pending', 'active', 'disabled')",
             name="ck_users_status_valid",
         ),
+        CheckConstraint(
+            "session_version >= 1",
+            name="ck_users_session_version_positive",
+        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=new_user_id)
@@ -88,6 +92,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
+    session_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
     invited_by_code_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("invite_codes.id", ondelete="SET NULL"), nullable=True
     )
@@ -157,12 +164,20 @@ class Memory(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "seq_num", name="uq_memories_user_seq_num"),
         CheckConstraint("seq_num >= 1", name="ck_memories_seq_num_positive"),
+        CheckConstraint("recall_count >= 0", name="ck_memories_recall_count_non_negative"),
         Index(
             "idx_memories_user_scope_status_updated",
             "user_id",
             "scope",
             "status",
             text("updated_at DESC"),
+        ),
+        Index(
+            "idx_memories_user_status_recall",
+            "user_id",
+            "status",
+            text("recall_count DESC"),
+            text("last_recalled_at DESC"),
         ),
         Index("idx_memories_tags_gin", "tags", postgresql_using="gin"),
         Index(
@@ -203,6 +218,10 @@ class Memory(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
     superseded_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     archive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recall_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    last_recalled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

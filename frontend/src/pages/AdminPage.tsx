@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  KeyRound,
   Plus,
   ShieldCheck,
   Ticket,
@@ -47,7 +48,8 @@ const EXPIRY_OPTIONS: ReadonlyArray<{ value: ExpiryPreset; label: string }> = [
 type PendingUserAction =
   | { kind: 'reject'; user: AdminUserItem }
   | { kind: 'disable'; user: AdminUserItem }
-  | { kind: 'delete'; user: AdminUserItem };
+  | { kind: 'delete'; user: AdminUserItem }
+  | { kind: 'reset-password'; user: AdminUserItem };
 
 function getInviteStatus(invite: InviteCodeItem): {
   label: string;
@@ -98,6 +100,11 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
   const [revokeTarget, setRevokeTarget] = useState<InviteCodeItem | null>(null);
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [userActionTarget, setUserActionTarget] = useState<PendingUserAction | null>(null);
+  // One-time temporary password stays strictly in local state (never cached in React Query).
+  const [resetPasswordResult, setResetPasswordResult] = useState<{
+    username: string;
+    temporaryPassword: string;
+  } | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -243,6 +250,21 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
     },
   });
 
+  const resetUserPasswordMutation = useMutation({
+    mutationFn: (userId: string) => api.resetAdminUserPassword(userId),
+    onSuccess: (res) => {
+      setUserActionTarget(null);
+      setResetPasswordResult({
+        username: res.user.username,
+        temporaryPassword: res.temporary_password,
+      });
+      pushToast(`已重置 ${res.user.username} 的登录密码并使旧会话失效`, 'success');
+    },
+    onError: (err) => {
+      pushToast(err instanceof ApiError ? err.message : '重置密码失败', 'error');
+    },
+  });
+
   const handleCreateInvite = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
@@ -319,13 +341,31 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
       rejectUserMutation.mutate(userActionTarget.user.id);
     } else if (userActionTarget.kind === 'disable') {
       disableUserMutation.mutate(userActionTarget.user.id);
+    } else if (userActionTarget.kind === 'reset-password') {
+      resetUserPasswordMutation.mutate(userActionTarget.user.id);
     } else {
       deleteUserMutation.mutate(userActionTarget.user.id);
     }
   };
 
+  const handleCopyTempPassword = async () => {
+    if (!resetPasswordResult) {
+      return;
+    }
+    const ok = await copyToClipboard(resetPasswordResult.temporaryPassword);
+    if (ok) {
+      markCopied('temp-pw');
+      pushToast('临时密码已复制到剪贴板', 'success');
+    } else {
+      pushToast('自动复制失败，请手动选中复制', 'warning');
+    }
+  };
+
   const isConfirmingUserAction =
-    rejectUserMutation.isPending || disableUserMutation.isPending || deleteUserMutation.isPending;
+    rejectUserMutation.isPending ||
+    disableUserMutation.isPending ||
+    deleteUserMutation.isPending ||
+    resetUserPasswordMutation.isPending;
 
   return (
     <div className="h-full overflow-y-auto bg-bg">
@@ -738,6 +778,16 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
                                     size="sm"
                                     variant="secondary"
                                     onClick={() =>
+                                      setUserActionTarget({ kind: 'reset-password', user: item })
+                                    }
+                                    leftIcon={<KeyRound className="h-3.5 w-3.5" aria-hidden="true" />}
+                                  >
+                                    重置密码
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() =>
                                       setUserActionTarget({ kind: 'disable', user: item })
                                     }
                                     leftIcon={<Ban className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -770,6 +820,16 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
                                     }
                                   >
                                     启用
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() =>
+                                      setUserActionTarget({ kind: 'reset-password', user: item })
+                                    }
+                                    leftIcon={<KeyRound className="h-3.5 w-3.5" aria-hidden="true" />}
+                                  >
+                                    重置密码
                                   </Button>
                                   <Button
                                     size="sm"
@@ -827,7 +887,7 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
         </p>
       </Modal>
 
-      {/* Confirm user reject / disable / delete modal */}
+      {/* Confirm user reject / disable / reset-password / delete modal */}
       <Modal
         open={userActionTarget !== null}
         onClose={() => setUserActionTarget(null)}
@@ -836,7 +896,9 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
             ? '确认拒绝注册申请'
             : userActionTarget?.kind === 'disable'
               ? '确认禁用用户'
-              : '确认永久删除用户'
+              : userActionTarget?.kind === 'reset-password'
+                ? '确认重置用户密码'
+                : '确认永久删除用户'
         }
         footer={
           <>
@@ -844,7 +906,7 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
               取消
             </Button>
             <Button
-              variant="danger"
+              variant={userActionTarget?.kind === 'reset-password' ? 'primary' : 'danger'}
               loading={isConfirmingUserAction}
               onClick={handleConfirmUserAction}
             >
@@ -852,7 +914,9 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
                 ? '确认拒绝'
                 : userActionTarget?.kind === 'disable'
                   ? '确认禁用'
-                  : '永久删除'}
+                  : userActionTarget?.kind === 'reset-password'
+                    ? '生成临时密码'
+                    : '永久删除'}
             </Button>
           </>
         }
@@ -868,12 +932,56 @@ export function AdminPage({ currentUserId }: AdminPageProps) {
             禁用用户 <code className="font-mono text-fg">{userActionTarget.user.username}</code>{' '}
             后，其现有登录会话与所有 MCP Bearer Token 将立即失效，历史记忆数据会保留，后续可随时重新启用。
           </p>
+        ) : userActionTarget?.kind === 'reset-password' ? (
+          <p className="text-xs leading-5 text-fg-secondary">
+            将为用户 <code className="font-mono text-fg">{userActionTarget.user.username}</code>{' '}
+            生成一次性随机临时密码，并立即踢出该用户当前所有浏览器会话（不影响已签发的 MCP Token）。
+          </p>
         ) : userActionTarget ? (
           <p className="text-xs leading-5 text-fg-secondary">
             将永久删除用户 <code className="font-mono text-fg">{userActionTarget.user.username}</code>{' '}
             及其全部记忆（{userActionTarget.user.memory_count} 条）、Token 与调用日志，此操作不可撤销。
           </p>
         ) : null}
+      </Modal>
+
+      {/* One-time temporary password modal */}
+      <Modal
+        open={resetPasswordResult !== null}
+        onClose={() => setResetPasswordResult(null)}
+        title="临时密码已生成"
+        footer={
+          <>
+            <Button
+              variant="primary"
+              onClick={() => void handleCopyTempPassword()}
+              leftIcon={
+                copiedId === 'temp-pw' ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )
+              }
+            >
+              {copiedId === 'temp-pw' ? '已复制' : '复制临时密码'}
+            </Button>
+            <Button variant="secondary" onClick={() => setResetPasswordResult(null)}>
+              我已保存
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-xs leading-5 text-fg-secondary">
+            用户 <code className="font-mono text-fg">{resetPasswordResult?.username}</code>{' '}
+            的密码已重置，所有旧浏览器会话已立即失效。该临时密码仅展示这一次，请发送给对方并提醒其登录后尽快在侧边栏「修改密码」。
+          </p>
+          <div className="rounded-md border border-accent-border bg-accent-subtle px-3 py-2.5 text-center">
+            <code className="font-mono text-sm font-semibold tracking-wider text-fg select-all">
+              {resetPasswordResult?.temporaryPassword}
+            </code>
+          </div>
+        </div>
       </Modal>
     </div>
   );

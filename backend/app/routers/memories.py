@@ -19,6 +19,7 @@ from app.schemas import (
     MemoryDetailResponse,
     MemoryImportRequest,
     MemoryImportResponse,
+    MemoryInsightsResponse,
     MemoryListResponse,
     MemoryReembedResponse,
     MemoryRefOut,
@@ -142,6 +143,21 @@ async def reembed_memories(
         db,
         user_id=user.id,
         embed_client=embed_client,
+    )
+
+
+@router.get("/insights", response_model=MemoryInsightsResponse)
+async def get_memory_insights(
+    dormant_days: int = Query(default=30, ge=0, le=3650),
+    limit: int = Query(default=15, ge=1, le=50),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MemoryInsightsResponse:
+    return await memory_service.get_memory_insights(
+        db,
+        user_id=user.id,
+        dormant_days=dormant_days,
+        limit=limit,
     )
 
 

@@ -31,12 +31,13 @@ async def get_current_user(
     if not cookie_token:
         raise UnauthorizedError("Authentication required")
 
-    user_id = verify_session_token(cookie_token, settings.secret_key)
-    if not user_id:
+    verified = verify_session_token(cookie_token, settings.secret_key)
+    if not verified:
         raise UnauthorizedError("Invalid or expired session")
+    user_id, session_version = verified
 
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None or user.status != "active":
+    if user is None or user.status != "active" or user.session_version != session_version:
         raise UnauthorizedError("Invalid or expired session")
 
     ctx_token = set_tenant_context(TenantContext(user_id=user.id))

@@ -232,4 +232,220 @@ describe('Invite-only registration and AdminPage', () => {
       expect(screen.getByRole('button', { name: '启用' })).toBeInTheDocument();
     });
   });
+
+  it('supports self-service password change, admin password reset, and InsightsPage actions', async () => {
+    const user = userEvent.setup();
+    let archivedDormant = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/auth/me') {
+        return jsonResponse({
+          user: {
+            id: 'usr_admin1',
+            username: 'owner',
+            is_admin: true,
+            status: 'active',
+            created_at: '2026-12-29T00:00:00Z',
+          },
+        });
+      }
+      if (url === '/api/v1/auth/config') {
+        return jsonResponse({
+          registration_enabled: true,
+          has_users: true,
+          invite_required: true,
+          approval_required: true,
+          public_url: 'http://127.0.0.1:8200',
+        });
+      }
+      if (url === '/api/v1/auth/change-password' && method === 'POST') {
+        return jsonResponse({
+          user: {
+            id: 'usr_admin1',
+            username: 'owner',
+            is_admin: true,
+            status: 'active',
+            created_at: '2026-12-29T00:00:00Z',
+          },
+        });
+      }
+      if (url === '/api/v1/taxonomy') {
+        return jsonResponse({
+          scopes: [{ scope: 'project:acme-web', active_count: 1, total_count: 1 }],
+          categories: [],
+          tags: [],
+          status_counts: { active: 2, superseded: 0, archived: archivedDormant ? 1 : 0 },
+          pinned: [],
+        });
+      }
+      if (url.startsWith('/api/v1/memories/insights')) {
+        return jsonResponse({
+          dormant_days: 30,
+          summary: {
+            active_count: archivedDormant ? 1 : 2,
+            recalled_active_count: 1,
+            never_recalled_active_count: archivedDormant ? 0 : 1,
+            total_recall_hits: 7,
+            zero_hit_query_count: 1,
+          },
+          top_recalled: [
+            {
+              id: 'mem_hot1',
+              ref: 'M-1',
+              scope: 'global',
+              category: 'pitfall',
+              title: 'Docker proxy bypass rule',
+              tags: ['docker'],
+              pinned: false,
+              recall_count: 7,
+              last_recalled_at: '2026-12-30T02:00:00Z',
+              created_at: '2026-12-29T00:00:00Z',
+              updated_at: '2026-12-29T00:00:00Z',
+            },
+          ],
+          zero_hit_gaps: [
+            {
+              query_text: 'redis failover runbook',
+              scope: 'project:acme-web',
+              miss_count: 3,
+              last_seen_at: '2026-12-30T02:30:00Z',
+            },
+          ],
+          dormant_memories: archivedDormant
+            ? []
+            : [
+                {
+                  id: 'mem_old1',
+                  ref: 'M-2',
+                  scope: 'global',
+                  category: 'fact',
+                  title: 'Stale checklist',
+                  tags: [],
+                  pinned: false,
+                  recall_count: 0,
+                  last_recalled_at: null,
+                  created_at: '2026-11-01T00:00:00Z',
+                  updated_at: '2026-11-01T00:00:00Z',
+                },
+              ],
+        });
+      }
+      if (url === '/api/v1/memories/mem_old1/archive' && method === 'POST') {
+        archivedDormant = true;
+        return jsonResponse({
+          memory: {
+            id: 'mem_old1',
+            ref: 'M-2',
+            scope: 'global',
+            category: 'fact',
+            title: 'Stale checklist',
+            content: 'old',
+            tags: [],
+            pinned: false,
+            status: 'archived',
+            superseded_by: null,
+            archive_reason: '长期未命中归档',
+            has_embedding: false,
+            embedding_model: null,
+            created_at: '2026-11-01T00:00:00Z',
+            updated_at: '2026-12-30T03:00:00Z',
+          },
+        });
+      }
+      if (url.startsWith('/api/v1/memories')) {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (url === '/api/v1/admin/invites') {
+        return jsonResponse({ items: [] });
+      }
+      if (url === '/api/v1/admin/users') {
+        return jsonResponse({
+          pending_count: 0,
+          items: [
+            {
+              id: 'usr_admin1',
+              username: 'owner',
+              is_admin: true,
+              status: 'active',
+              invited_by_code_prefix: null,
+              invited_by_note: null,
+              memory_count: 2,
+              active_token_count: 1,
+              approved_at: null,
+              created_at: '2026-12-29T00:00:00Z',
+            },
+            {
+              id: 'usr_member2',
+              username: 'bob_active',
+              is_admin: false,
+              status: 'active',
+              invited_by_code_prefix: 'MV-ABCD',
+              invited_by_note: null,
+              memory_count: 1,
+              active_token_count: 1,
+              approved_at: '2026-12-30T01:00:00Z',
+              created_at: '2026-12-30T00:30:00Z',
+            },
+          ],
+        });
+      }
+      if (url === '/api/v1/admin/users/usr_member2/reset-password' && method === 'POST') {
+        return jsonResponse({
+          user: {
+            id: 'usr_member2',
+            username: 'bob_active',
+            is_admin: false,
+            status: 'active',
+            invited_by_code_prefix: 'MV-ABCD',
+            invited_by_note: null,
+            memory_count: 1,
+            active_token_count: 1,
+            approved_at: '2026-12-30T01:00:00Z',
+            created_at: '2026-12-30T00:30:00Z',
+          },
+          temporary_password: 'TempPass9876XyZw',
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderWithProviders(<App queryClient={createTestQueryClient()} />);
+    await screen.findByText('记忆清单');
+
+    // 1. Self-service change password from sidebar.
+    await user.click(screen.getByRole('button', { name: '修改密码' }));
+    const pwDialog = await screen.findByRole('dialog');
+    await user.type(within(pwDialog).getByLabelText('当前密码'), 'OldPass123!');
+    await user.type(within(pwDialog).getByLabelText('新密码'), 'NewPass456!');
+    await user.type(within(pwDialog).getByLabelText('确认新密码'), 'NewPass456!');
+    await user.click(within(pwDialog).getByRole('button', { name: '确认修改' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // 2. Admin resets Bob's password and sees one-time temporary password modal.
+    await user.click(screen.getByRole('button', { name: '用户与邀请' }));
+    await screen.findByText('bob_active');
+    await user.click(screen.getByRole('button', { name: '重置密码' }));
+    const confirmReset = await screen.findByRole('dialog');
+    await user.click(within(confirmReset).getByRole('button', { name: '生成临时密码' }));
+    expect(await screen.findByText('TempPass9876XyZw')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '我已保存' }));
+
+    // 3. Open InsightsPage, archive dormant memory, and create a memory from a zero-hit gap.
+    await user.click(screen.getByRole('button', { name: '热度与缺口' }));
+    expect(await screen.findByText('Docker proxy bypass rule')).toBeInTheDocument();
+    expect(screen.getByText('redis failover runbook')).toBeInTheDocument();
+    expect(screen.getByText('Stale checklist')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '一键归档' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Stale checklist')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: '补写为记忆' }));
+    expect(await screen.findByDisplayValue('redis failover runbook')).toBeInTheDocument();
+  });
 });

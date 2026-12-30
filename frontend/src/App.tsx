@@ -1,11 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Activity,
   BookOpen,
+  Flame,
   FlaskConical,
   KeyRound,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -13,15 +15,15 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { ApiError } from './api/client';
-import type { User } from './api/types';
+import { ApiError, api } from './api/client';
+import type { MemoryDraftPreset, User } from './api/types';
 import { useAuth, useAuthConfig } from './hooks/useAuth';
 import { useTheme, type Theme } from './hooks/useTheme';
 import { Badge } from './components/ui/Badge';
 import { BrandMark } from './components/ui/BrandMark';
 import { Button } from './components/ui/Button';
 import { ErrorBanner } from './components/ui/ErrorBanner';
-import { useFocusIsolation } from './components/ui/Modal';
+import { Modal, useFocusIsolation } from './components/ui/Modal';
 import { Skeleton } from './components/ui/Skeleton';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { AuthPage } from './pages/AuthPage';
@@ -29,9 +31,10 @@ import { WorkspacePage } from './pages/WorkspacePage';
 import { RecallPlaygroundPage } from './pages/RecallPlaygroundPage';
 import { TokensPage } from './pages/TokensPage';
 import { ActivityPage } from './pages/ActivityPage';
+import { InsightsPage } from './pages/InsightsPage';
 import { AdminPage } from './pages/AdminPage';
 
-type NavKey = 'workspace' | 'recall' | 'tokens' | 'activity' | 'admin';
+type NavKey = 'workspace' | 'recall' | 'insights' | 'tokens' | 'activity' | 'admin';
 
 const NAV_ITEMS: ReadonlyArray<{
   key: NavKey;
@@ -41,6 +44,7 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { key: 'workspace', label: '工作台', icon: ({ className }) => <BookOpen className={className} aria-hidden="true" /> },
   { key: 'recall', label: '召回测试', icon: ({ className }) => <FlaskConical className={className} aria-hidden="true" /> },
+  { key: 'insights', label: '热度与缺口', icon: ({ className }) => <Flame className={className} aria-hidden="true" /> },
   { key: 'tokens', label: 'Token 与接入', icon: ({ className }) => <KeyRound className={className} aria-hidden="true" /> },
   { key: 'activity', label: '调用日志', icon: ({ className }) => <Activity className={className} aria-hidden="true" /> },
   { key: 'admin', label: '用户与邀请', adminOnly: true, icon: ({ className }) => <ShieldCheck className={className} aria-hidden="true" /> },
@@ -87,7 +91,14 @@ function AuthenticatedShell({
   const [activeNav, setActiveNav] = useState<NavKey>('workspace');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [targetMemoryId, setTargetMemoryId] = useState<string | null>(null);
+  const [pendingCreateDraft, setPendingCreateDraft] = useState<MemoryDraftPreset | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [changePwOpen, setChangePwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changePwError, setChangePwError] = useState<string | null>(null);
+  const [isChangingPw, setIsChangingPw] = useState(false);
   const { rootRef: mobileNavRootRef, panelRef: mobileNavPanelRef } = useFocusIsolation<
     HTMLDivElement,
     HTMLElement
@@ -124,8 +135,58 @@ function AuthenticatedShell({
   };
 
   const handleOpenMemoryFromRecall = (id: string) => {
+    setPendingCreateDraft(null);
     setTargetMemoryId(id);
     setActiveNav('workspace');
+  };
+
+  const handleCreateMemoryFromGap = (draft: MemoryDraftPreset) => {
+    setTargetMemoryId(null);
+    setPendingCreateDraft(draft);
+    setActiveNav('workspace');
+  };
+
+  const openChangePasswordModal = () => {
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setChangePwError(null);
+    setChangePwOpen(true);
+  };
+
+  const handleChangePasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setChangePwError(null);
+    if (!currentPassword) {
+      setChangePwError('请输入当前密码。');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setChangePwError('新密码长度至少为 8 位。');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setChangePwError('两次输入的新密码不一致。');
+      return;
+    }
+
+    setIsChangingPw(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setChangePwOpen(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      pushToast('密码已修改，其他设备会话已失效', 'success');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'invalid_current_password') {
+        setChangePwError('当前密码不正确。');
+      } else {
+        setChangePwError(err instanceof ApiError ? err.message : '修改密码失败，请稍后重试。');
+      }
+    } finally {
+      setIsChangingPw(false);
+    }
   };
 
   const renderSidebarContent = (onNavigate?: () => void) => (
@@ -181,6 +242,17 @@ function AuthenticatedShell({
           <span className="truncate font-mono">{user.username}</span>
           {user.is_admin ? <Badge tone="accent">管理员</Badge> : null}
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            openChangePasswordModal();
+            onNavigate?.();
+          }}
+          className="mv-interactive mv-touch-target flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-fg-secondary hover:bg-surface-hover hover:text-fg"
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+          <span>修改密码</span>
+        </button>
         <button
           type="button"
           onClick={onToggleTheme}
@@ -291,10 +363,17 @@ function AuthenticatedShell({
             <WorkspacePage
               initialMemoryId={targetMemoryId}
               onConsumeInitialMemory={() => setTargetMemoryId(null)}
+              initialCreateDraft={pendingCreateDraft}
+              onConsumeInitialCreateDraft={() => setPendingCreateDraft(null)}
               hasSessionError={Boolean(sessionError)}
             />
           ) : activeNav === 'recall' ? (
             <RecallPlaygroundPage onOpenMemory={handleOpenMemoryFromRecall} />
+          ) : activeNav === 'insights' ? (
+            <InsightsPage
+              onOpenMemory={handleOpenMemoryFromRecall}
+              onCreateMemoryFromGap={handleCreateMemoryFromGap}
+            />
           ) : activeNav === 'tokens' ? (
             <TokensPage publicUrl={publicUrl} />
           ) : activeNav === 'admin' && user.is_admin ? (
@@ -304,6 +383,91 @@ function AuthenticatedShell({
           )}
         </main>
       </div>
+
+      <Modal
+        open={changePwOpen}
+        onClose={() => {
+          if (!isChangingPw) {
+            setChangePwOpen(false);
+          }
+        }}
+        title="修改登录密码"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={isChangingPw}
+              onClick={() => setChangePwOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="change-password-form"
+              variant="primary"
+              loading={isChangingPw}
+            >
+              确认修改
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="change-password-form"
+          onSubmit={(e) => void handleChangePasswordSubmit(e)}
+          className="flex flex-col gap-3"
+          noValidate
+        >
+          <p className="text-xs leading-5 text-fg-muted">
+            修改密码后，当前浏览器保持登录状态，其他设备上已登录的旧会话将立即失效。
+          </p>
+          {changePwError ? <ErrorBanner message={changePwError} /> : null}
+          <div className="flex flex-col gap-1">
+            <label htmlFor="cp-current" className="text-xs font-medium text-fg-secondary">
+              当前密码
+            </label>
+            <input
+              id="cp-current"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              disabled={isChangingPw}
+              className="mv-touch-target h-9 w-full rounded-md border border-border-control bg-bg px-3 text-sm text-fg focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent disabled:opacity-50"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="cp-new" className="text-xs font-medium text-fg-secondary">
+              新密码
+            </label>
+            <input
+              id="cp-new"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="至少 8 位字符"
+              disabled={isChangingPw}
+              className="mv-touch-target h-9 w-full rounded-md border border-border-control bg-bg px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent disabled:opacity-50"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="cp-confirm" className="text-xs font-medium text-fg-secondary">
+              确认新密码
+            </label>
+            <input
+              id="cp-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirmNewPassword}
+              onChange={(e) => setConfirmNewPassword(e.target.value)}
+              placeholder="再次输入新密码"
+              disabled={isChangingPw}
+              className="mv-touch-target h-9 w-full rounded-md border border-border-control bg-bg px-3 text-sm text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent disabled:opacity-50"
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

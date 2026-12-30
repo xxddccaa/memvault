@@ -19,6 +19,7 @@ from app.schemas import (
     AuthConfigOut,
     AuthRegisterResponse,
     AuthUserResponse,
+    ChangePasswordRequest,
     LoginRequest,
     RegisterRequest,
     UserOut,
@@ -132,8 +133,13 @@ def _enforce_auth_rate_limit(request: Request, settings: Settings) -> None:
         )
 
 
-def _set_session_cookie(response: Response, user_id: str, settings: Settings) -> None:
-    token = create_session_token(user_id, settings.secret_key)
+def _set_session_cookie(
+    response: Response,
+    user_id: str,
+    session_version: int,
+    settings: Settings,
+) -> None:
+    token = create_session_token(user_id, settings.secret_key, session_version=session_version)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
@@ -226,7 +232,7 @@ async def register(
     await db.refresh(user)
 
     if is_bootstrap:
-        _set_session_cookie(response, user.id, settings)
+        _set_session_cookie(response, user.id, user.session_version, settings)
     return AuthRegisterResponse(
         user=UserOut.model_validate(user),
         pending_approval=not is_bootstrap,
@@ -261,7 +267,35 @@ async def login(
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    _set_session_cookie(response, user.id, settings)
+    _set_session_cookie(response, user.id, user.session_version, settings)
+    return AuthUserResponse(user=UserOut.model_validate(user))
+
+
+@router.post("/change-password", response_model=AuthUserResponse)
+async def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> AuthUserResponse:
+    _enforce_auth_rate_limit(request, settings)
+    if not verify_password(payload.current_password, user.password_hash):
+        raise MemVaultError(
+            "invalid_current_password",
+            "Current password is incorrect",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    user.session_version += 1
+    await db.commit()
+    await db.refresh(user)
+
+    # Rotate this browser's session cookie so the current device stays logged in while
+    # all older sessions on other devices are immediately invalidated.
+    _set_session_cookie(response, user.id, user.session_version, settings)
     return AuthUserResponse(user=UserOut.model_validate(user))
 
 

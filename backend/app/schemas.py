@@ -133,6 +133,11 @@ class LoginRequest(BaseModel):
         return value.strip()
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
 class MemoryItem(BaseModel):
     id: str
     ref: str
@@ -147,6 +152,8 @@ class MemoryItem(BaseModel):
     archive_reason: str | None = None
     has_embedding: bool
     embedding_model: str | None = None
+    recall_count: int = 0
+    last_recalled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -668,3 +675,45 @@ class AdminUserListResponse(BaseModel):
 
 class AdminUserSingleResponse(BaseModel):
     user: AdminUserItem
+
+
+class AdminUserResetPasswordResponse(BaseModel):
+    user: AdminUserItem
+    temporary_password: str
+
+
+class MemoryInsightsSummary(BaseModel):
+    active_count: int
+    recalled_active_count: int
+    never_recalled_active_count: int
+    total_recall_hits: int
+    zero_hit_query_count: int
+
+
+class MemoryInsightItem(BaseModel):
+    id: str
+    ref: str
+    scope: str
+    category: CategoryLiteral
+    title: str
+    tags: list[str]
+    pinned: bool
+    recall_count: int
+    last_recalled_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ZeroHitGapItem(BaseModel):
+    query_text: str
+    scope: str | None = None
+    miss_count: int
+    last_seen_at: datetime
+
+
+class MemoryInsightsResponse(BaseModel):
+    dormant_days: int
+    summary: MemoryInsightsSummary
+    top_recalled: list[MemoryInsightItem]
+    zero_hit_gaps: list[ZeroHitGapItem]
+    dormant_memories: list[MemoryInsightItem]

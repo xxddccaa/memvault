@@ -74,6 +74,7 @@ async def reset_password(*, username: str, password: str) -> int:
                 print(f"User {username.strip()!r} not found.", file=sys.stderr)
                 return 1
             user.password_hash = hash_password(password)
+            user.session_version += 1
             await db.commit()
             print(f"Password updated for user {user.username!r}.")
             return 0

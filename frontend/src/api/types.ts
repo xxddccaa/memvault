@@ -162,6 +162,8 @@ export interface MemoryItem {
   archive_reason: string | null;
   has_embedding: boolean;
   embedding_model: string | null;
+  recall_count?: number;
+  last_recalled_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -422,4 +424,52 @@ export interface AdminUserListResponse {
 
 export interface AdminUserSingleResponse {
   user: AdminUserItem;
+}
+
+export interface AdminUserResetPasswordResponse {
+  user: AdminUserItem;
+  temporary_password: string;
+}
+
+export interface MemoryInsightsSummary {
+  active_count: number;
+  recalled_active_count: number;
+  never_recalled_active_count: number;
+  total_recall_hits: number;
+  zero_hit_query_count: number;
+}
+
+export interface MemoryInsightItem {
+  id: string;
+  ref: string;
+  scope: string;
+  category: MemoryCategory;
+  title: string;
+  tags: string[];
+  pinned: boolean;
+  recall_count: number;
+  last_recalled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ZeroHitGapItem {
+  query_text: string;
+  scope: string | null;
+  miss_count: number;
+  last_seen_at: string;
+}
+
+export interface MemoryInsightsResponse {
+  dormant_days: number;
+  summary: MemoryInsightsSummary;
+  top_recalled: MemoryInsightItem[];
+  zero_hit_gaps: ZeroHitGapItem[];
+  dormant_memories: MemoryInsightItem[];
+}
+
+export interface MemoryDraftPreset {
+  scope?: string;
+  title?: string;
+  content?: string;
 }
