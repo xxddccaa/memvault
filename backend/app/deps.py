@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import TenantContext, get_db, reset_tenant_context, set_tenant_context
-from app.exceptions import UnauthorizedError
+from app.exceptions import ForbiddenError, UnauthorizedError
 from app.models import User
 from app.security import SESSION_COOKIE_NAME, verify_session_token
 from app.services.embedding import EmbeddingClient, get_embedding_client
@@ -36,7 +36,7 @@ async def get_current_user(
         raise UnauthorizedError("Invalid or expired session")
 
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None:
+    if user is None or user.status != "active":
         raise UnauthorizedError("Invalid or expired session")
 
     ctx_token = set_tenant_context(TenantContext(user_id=user.id))
@@ -44,3 +44,9 @@ async def get_current_user(
         yield user
     finally:
         reset_tenant_context(ctx_token)
+
+
+async def get_admin_user(user: User = Depends(get_current_user)) -> User:
+    if not user.is_admin:
+        raise ForbiddenError("Administrator access required")
+    return user

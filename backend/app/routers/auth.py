@@ -4,6 +4,7 @@ import ipaddress
 import math
 import time
 from collections import deque
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import func, select, text
@@ -13,9 +14,10 @@ from app.config import Settings
 from app.db import get_db
 from app.deps import get_app_settings, get_current_user
 from app.exceptions import ConflictError, ForbiddenError, MemVaultError, UnauthorizedError
-from app.models import User, new_user_id
+from app.models import InviteCode, User, new_user_id
 from app.schemas import (
     AuthConfigOut,
+    AuthRegisterResponse,
     AuthUserResponse,
     LoginRequest,
     RegisterRequest,
@@ -24,7 +26,9 @@ from app.schemas import (
 from app.security import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
+    constant_time_equals,
     create_session_token,
+    hash_invite_code,
     hash_password,
     verify_password,
 )
@@ -149,28 +153,57 @@ async def get_auth_config(
     user_count = int((await db.execute(select(func.count(User.id)))).scalar_one())
     has_users = user_count > 0
     return AuthConfigOut(
-        registration_enabled=settings.allow_registration or not has_users,
+        registration_enabled=True,
         has_users=has_users,
+        invite_required=has_users,
+        approval_required=has_users,
         public_url=settings.public_url,
     )
 
 
-@router.post("/register", response_model=AuthUserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=AuthRegisterResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
-) -> AuthUserResponse:
+) -> AuthRegisterResponse:
     _enforce_auth_rate_limit(request, settings)
-    # Serialize registration checks so concurrent bootstrap calls cannot both bypass
-    # ALLOW_REGISTRATION=false when the users table starts empty.
+    # Serialize registration checks so concurrent bootstrap calls cannot both claim admin
+    # and concurrent invite redemptions cannot race past max_uses.
     await db.execute(text("SELECT pg_advisory_xact_lock(742091)"))
 
     user_count = int((await db.execute(select(func.count(User.id)))).scalar_one())
-    if not settings.allow_registration and user_count > 0:
-        raise ForbiddenError("Registration is disabled")
+    is_bootstrap = user_count == 0
+    invite: InviteCode | None = None
+
+    if not is_bootstrap:
+        if not payload.invite_code:
+            raise ForbiddenError("Registration requires a valid invite code")
+
+        code_digest = hash_invite_code(payload.invite_code)
+        invite = (
+            await db.execute(
+                select(InviteCode)
+                .where(InviteCode.code_hash == code_digest)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+
+        now = datetime.now(UTC)
+        invite_expires = invite.expires_at if invite is not None else None
+        if invite_expires is not None and invite_expires.tzinfo is None:
+            invite_expires = invite_expires.replace(tzinfo=UTC)
+
+        if (
+            invite is None
+            or not constant_time_equals(invite.code_hash, code_digest)
+            or invite.revoked_at is not None
+            or (invite_expires is not None and invite_expires <= now)
+            or invite.used_count >= invite.max_uses
+        ):
+            raise ForbiddenError("Invalid, expired, or exhausted invite code")
 
     existing = (
         await db.execute(select(User.id).where(User.username == payload.username))
@@ -182,13 +215,22 @@ async def register(
         id=new_user_id(),
         username=payload.username,
         password_hash=hash_password(payload.password),
+        is_admin=is_bootstrap,
+        status="active" if is_bootstrap else "pending",
+        invited_by_code_id=invite.id if invite is not None else None,
     )
+    if invite is not None:
+        invite.used_count += 1
     db.add(user)
     await db.commit()
     await db.refresh(user)
 
-    _set_session_cookie(response, user.id, settings)
-    return AuthUserResponse(user=UserOut.model_validate(user))
+    if is_bootstrap:
+        _set_session_cookie(response, user.id, settings)
+    return AuthRegisterResponse(
+        user=UserOut.model_validate(user),
+        pending_approval=not is_bootstrap,
+    )
 
 
 @router.post("/login", response_model=AuthUserResponse)
@@ -205,6 +247,19 @@ async def login(
     ).scalar_one_or_none()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise UnauthorizedError("Invalid username or password")
+
+    if user.status == "pending":
+        raise MemVaultError(
+            "account_pending",
+            "Account is awaiting administrator approval",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    if user.status == "disabled":
+        raise MemVaultError(
+            "account_disabled",
+            "Account has been disabled by an administrator",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
 
     _set_session_cookie(response, user.id, settings)
     return AuthUserResponse(user=UserOut.model_validate(user))

@@ -20,6 +20,7 @@ export type McpToolName =
 
 export type AuditSource = 'mcp' | 'web';
 export type AuditStatus = 'ok' | 'error';
+export type UserStatus = 'pending' | 'active' | 'disabled';
 
 export interface HealthResponse {
   status: string;
@@ -32,17 +33,26 @@ export interface HealthResponse {
 export interface User {
   id: string;
   username: string;
+  is_admin?: boolean;
+  status?: UserStatus;
   created_at: string;
 }
 
 export interface AuthConfig {
   registration_enabled: boolean;
   has_users: boolean;
+  invite_required?: boolean;
+  approval_required?: boolean;
   public_url: string;
 }
 
 export interface AuthResponse {
   user: User;
+}
+
+export interface AuthRegisterResponse {
+  user: User;
+  pending_approval?: boolean;
 }
 
 export interface TaxonomyScope {
@@ -351,4 +361,65 @@ export interface AuditListParams {
 export interface AuditListResponse {
   items: AuditLogItem[];
   total: number;
+}
+
+export interface InviteCodeItem {
+  id: string;
+  note: string | null;
+  code_prefix: string;
+  max_uses: number;
+  used_count: number;
+  remaining_uses: number;
+  expires_at: string | null;
+  is_expired: boolean;
+  is_exhausted: boolean;
+  can_copy: boolean;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface InviteCodeListResponse {
+  items: InviteCodeItem[];
+}
+
+export interface CreateInvitePayload {
+  note?: string | null;
+  max_uses?: number;
+  expires_in_days?: number | null;
+}
+
+export interface CreateInviteResponse {
+  invite: InviteCodeItem;
+  plaintext_code: string;
+}
+
+export interface InviteRevealResponse {
+  id: string;
+  plaintext_code: string;
+}
+
+export interface RevokeInviteResponse {
+  invite: InviteCodeItem;
+}
+
+export interface AdminUserItem {
+  id: string;
+  username: string;
+  is_admin: boolean;
+  status: UserStatus;
+  invited_by_code_prefix: string | null;
+  invited_by_note: string | null;
+  memory_count: number;
+  active_token_count: number;
+  approved_at: string | null;
+  created_at: string;
+}
+
+export interface AdminUserListResponse {
+  items: AdminUserItem[];
+  pending_count: number;
+}
+
+export interface AdminUserSingleResponse {
+  user: AdminUserItem;
 }

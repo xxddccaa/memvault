@@ -14,6 +14,8 @@ SESSION_COOKIE_NAME = "mv_session"
 SESSION_MAX_AGE_SECONDS = 14 * 24 * 3600
 _SESSION_SALT = "memvault-session-v1"
 _TOKEN_ENC_DOMAIN = "memvault-token-enc-v1:"
+_INVITE_ENC_DOMAIN = "memvault-invite-enc-v1:"
+_INVITE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 _password_hasher = PasswordHasher()
 
@@ -87,3 +89,38 @@ def decrypt_api_token(ciphertext: str, secret_key: str) -> str | None:
 
 def constant_time_equals(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+def normalize_invite_code(raw: str) -> str:
+    return raw.strip().upper()
+
+
+def generate_invite_code() -> tuple[str, str, str]:
+    """Return (plaintext_code, display_prefix, sha256_hash)."""
+    groups = ["".join(secrets.choice(_INVITE_ALPHABET) for _ in range(4)) for _ in range(4)]
+    plaintext = f"MV-{'-'.join(groups)}"
+    display_prefix = f"MV-{groups[0]}"
+    return plaintext, display_prefix, hash_invite_code(plaintext)
+
+
+def hash_invite_code(code: str) -> str:
+    normalized = normalize_invite_code(code)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _invite_fernet(secret_key: str) -> Fernet:
+    digest = hashlib.sha256(f"{_INVITE_ENC_DOMAIN}{secret_key}".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_invite_code(plaintext: str, secret_key: str) -> str:
+    return _invite_fernet(secret_key).encrypt(plaintext.encode("utf-8")).decode("ascii")
+
+
+def decrypt_invite_code(ciphertext: str, secret_key: str) -> str | None:
+    if not ciphertext:
+        return None
+    try:
+        return _invite_fernet(secret_key).decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except (InvalidToken, UnicodeEncodeError, UnicodeDecodeError, ValueError):
+        return None

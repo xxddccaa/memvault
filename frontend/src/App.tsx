@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { ApiError } from './api/client';
 import type { User } from './api/types';
 import { useAuth, useAuthConfig } from './hooks/useAuth';
 import { useTheme, type Theme } from './hooks/useTheme';
+import { Badge } from './components/ui/Badge';
 import { BrandMark } from './components/ui/BrandMark';
 import { Button } from './components/ui/Button';
 import { ErrorBanner } from './components/ui/ErrorBanner';
@@ -27,18 +29,21 @@ import { WorkspacePage } from './pages/WorkspacePage';
 import { RecallPlaygroundPage } from './pages/RecallPlaygroundPage';
 import { TokensPage } from './pages/TokensPage';
 import { ActivityPage } from './pages/ActivityPage';
+import { AdminPage } from './pages/AdminPage';
 
-type NavKey = 'workspace' | 'recall' | 'tokens' | 'activity';
+type NavKey = 'workspace' | 'recall' | 'tokens' | 'activity' | 'admin';
 
 const NAV_ITEMS: ReadonlyArray<{
   key: NavKey;
   label: string;
+  adminOnly?: boolean;
   icon: (props: { className?: string }) => ReactNode;
 }> = [
   { key: 'workspace', label: '工作台', icon: ({ className }) => <BookOpen className={className} aria-hidden="true" /> },
   { key: 'recall', label: '召回测试', icon: ({ className }) => <FlaskConical className={className} aria-hidden="true" /> },
   { key: 'tokens', label: 'Token 与接入', icon: ({ className }) => <KeyRound className={className} aria-hidden="true" /> },
   { key: 'activity', label: '调用日志', icon: ({ className }) => <Activity className={className} aria-hidden="true" /> },
+  { key: 'admin', label: '用户与邀请', adminOnly: true, icon: ({ className }) => <ShieldCheck className={className} aria-hidden="true" /> },
 ];
 
 function createAppQueryClient() {
@@ -144,7 +149,7 @@ function AuthenticatedShell({
         </div>
 
         <nav aria-label="主导航" className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => !item.adminOnly || Boolean(user.is_admin)).map((item) => {
             const active = activeNav === item.key;
             return (
               <button
@@ -172,8 +177,9 @@ function AuthenticatedShell({
       </div>
 
       <div className="flex flex-col gap-1 border-t border-border p-3">
-        <div className="mb-1 flex items-center gap-2 px-2 text-xs text-fg-muted">
+        <div className="mb-1 flex items-center gap-1.5 px-2 text-xs text-fg-muted">
           <span className="truncate font-mono">{user.username}</span>
+          {user.is_admin ? <Badge tone="accent">管理员</Badge> : null}
         </div>
         <button
           type="button"
@@ -291,6 +297,8 @@ function AuthenticatedShell({
             <RecallPlaygroundPage onOpenMemory={handleOpenMemoryFromRecall} />
           ) : activeNav === 'tokens' ? (
             <TokensPage publicUrl={publicUrl} />
+          ) : activeNav === 'admin' && user.is_admin ? (
+            <AdminPage currentUserId={user.id} />
           ) : (
             <ActivityPage />
           )}
@@ -347,7 +355,9 @@ function MemVaultShell() {
         configErrorMessage={authConfigQuery.error?.message}
         onRetryConfig={() => void authConfigQuery.refetch()}
         onLogin={(username, password) => auth.login({ username, password })}
-        onRegister={(username, password) => auth.register({ username, password })}
+        onRegister={(username, password, inviteCode) =>
+          auth.register({ username, password, inviteCode })
+        }
         isSubmitting={auth.isLoggingIn || auth.isRegistering}
         theme={theme}
         onToggleTheme={toggleTheme}

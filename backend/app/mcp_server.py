@@ -28,7 +28,7 @@ from app.db import (
     set_tenant_context,
 )
 from app.exceptions import DuplicateSuspectedError, NotFoundError
-from app.models import ApiToken, format_memory_ref
+from app.models import ApiToken, User, format_memory_ref
 from app.schemas import CategoryLiteral, normalize_scope, normalize_tags
 from app.security import constant_time_equals, hash_api_token
 from app.services import audit_service, memory_service
@@ -962,9 +962,15 @@ class BearerAuthMcpApp:
 
         digest = hash_api_token(plaintext)
         async with get_session_factory()() as db:
-            token_row = (
-                await db.execute(select(ApiToken).where(ApiToken.token_hash == digest))
-            ).scalar_one_or_none()
+            row = (
+                await db.execute(
+                    select(ApiToken, User.status)
+                    .join(User, User.id == ApiToken.user_id)
+                    .where(ApiToken.token_hash == digest)
+                )
+            ).one_or_none()
+            token_row = row[0] if row is not None else None
+            user_status = row[1] if row is not None else None
 
         if (
             token_row is None
@@ -976,6 +982,16 @@ class BearerAuthMcpApp:
                 401,
                 "unauthorized",
                 "Invalid or revoked bearer token",
+                extra_headers=[(b"www-authenticate", b"Bearer")],
+            )
+            return
+
+        if user_status != "active":
+            await _send_json_error(
+                send,
+                401,
+                "unauthorized",
+                "Account is not active",
                 extra_headers=[(b"www-authenticate", b"Bearer")],
             )
             return

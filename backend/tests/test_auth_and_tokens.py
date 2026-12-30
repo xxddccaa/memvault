@@ -211,11 +211,16 @@ async def test_bootstrap_registration_gate_and_auth_lifecycle(app_factory) -> No
             user = reg1.json()["user"]
             assert user["id"].startswith("usr_")
             assert user["username"] == "alice"
+            assert user["is_admin"] is True
+            assert user["status"] == "active"
+            assert reg1.json()["pending_approval"] is False
 
-            # Second registration is blocked once at least one user exists.
+            # Second registration requires an invite code once the first admin exists.
             conf2 = await ac.get("/api/v1/auth/config")
             assert conf2.json()["has_users"] is True
-            assert conf2.json()["registration_enabled"] is False
+            assert conf2.json()["registration_enabled"] is True
+            assert conf2.json()["invite_required"] is True
+            assert conf2.json()["approval_required"] is True
 
             reg2 = await ac.post(
                 "/api/v1/auth/register",
@@ -257,12 +262,30 @@ async def test_duplicate_username_and_token_isolation(app_factory) -> None:
         alice_client, _ = await create_user_client(app, "alice_tok")
         bob_client, _ = await create_user_client(app, "bob_tok")
         try:
+            inv_resp = await alice_client.post(
+                "/api/v1/admin/invites",
+                json={"note": "dup-check", "max_uses": 1},
+            )
+            assert inv_resp.status_code == 201
+            invite_id = inv_resp.json()["invite"]["id"]
+            invite_code = inv_resp.json()["plaintext_code"]
+
             dup = await alice_client.post(
                 "/api/v1/auth/register",
-                json={"username": "alice_tok", "password": "AnotherPassword1!"},
+                json={
+                    "username": "alice_tok",
+                    "password": "AnotherPassword1!",
+                    "invite_code": invite_code,
+                },
             )
             assert dup.status_code == 409
             assert dup.json()["error"]["code"] == "username_exists"
+
+            # A 409 username collision must not consume an invite code use.
+            invites_after = (await alice_client.get("/api/v1/admin/invites")).json()["items"]
+            matched = [item for item in invites_after if item["id"] == invite_id]
+            assert len(matched) == 1
+            assert matched[0]["used_count"] == 0
 
             created = await alice_client.post("/api/v1/tokens", json={"name": "mac-antigravity"})
             assert created.status_code == 201
@@ -820,3 +843,297 @@ def test_cli_reset_password_updates_argon2_hash_and_validates_inputs(
     monkeypatch.setattr(cli_mod.getpass, "getpass", lambda _prompt: next(prompts_ok))
     assert _run_cli(["reset-password", "cli_reset_user"]) == 0
     asyncio.run(_verify_login("InteractivePass789!", 200))
+
+
+@pytest.mark.asyncio
+async def test_admin_invite_approval_disable_delete_and_mcp_enforcement(app_factory) -> None:
+    app, _ = app_factory(settings=make_test_settings(allow_registration=True))
+    engine = create_async_engine(_get_test_database_url(), poolclass=NullPool)
+    async with LifespanManager(app):
+        async with (
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://127.0.0.1:8200",
+            ) as admin_client,
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://127.0.0.1:8200",
+            ) as guest_client,
+            AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://127.0.0.1:8200",
+            ) as guest2_client,
+        ):
+            try:
+                # 1. First user bootstraps as active admin without needing an invite code.
+                r_admin = await admin_client.post(
+                    "/api/v1/auth/register",
+                    json={"username": "root_admin", "password": "AdminPassword1!"},
+                )
+                assert r_admin.status_code == 201
+                admin_body = r_admin.json()
+                assert admin_body["pending_approval"] is False
+                assert admin_body["user"]["is_admin"] is True
+                assert admin_body["user"]["status"] == "active"
+                admin_id = admin_body["user"]["id"]
+
+                # 2. Subsequent registration without invite code or with invalid code is forbidden.
+                no_code = await guest_client.post(
+                    "/api/v1/auth/register",
+                    json={"username": "bob_member", "password": "MemberPassword1!"},
+                )
+                assert no_code.status_code == 403
+
+                bad_code = await guest_client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "bob_member",
+                        "password": "MemberPassword1!",
+                        "invite_code": "MV-FAKE-FAKE-FAKE-FAKE",
+                    },
+                )
+                assert bad_code.status_code == 403
+
+                # 3. Admin creates a 2-use invite code, reveals with no-store, and checks format.
+                inv_create = await admin_client.post(
+                    "/api/v1/admin/invites",
+                    json={"note": "team-batch", "max_uses": 2, "expires_in_days": 7},
+                )
+                assert inv_create.status_code == 201
+                assert inv_create.headers.get("cache-control") == "no-store"
+                invite_data = inv_create.json()
+                invite_id = invite_data["invite"]["id"]
+                invite_code = invite_data["plaintext_code"]
+                assert invite_code.startswith("MV-")
+                assert invite_data["invite"]["can_copy"] is True
+                assert invite_data["invite"]["remaining_uses"] == 2
+
+                revealed = await admin_client.get(f"/api/v1/admin/invites/{invite_id}/reveal")
+                assert revealed.status_code == 200
+                assert revealed.headers.get("cache-control") == "no-store"
+                assert revealed.json()["plaintext_code"] == invite_code
+
+                # 4. Guest registers with lowercase invite code -> pending_approval=True, no cookie.
+                r_bob = await guest_client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "bob_member",
+                        "password": "MemberPassword1!",
+                        "invite_code": invite_code.lower(),
+                    },
+                )
+                assert r_bob.status_code == 201
+                assert "mv_session=" not in r_bob.headers.get("set-cookie", "")
+                bob_body = r_bob.json()
+                assert bob_body["pending_approval"] is True
+                assert bob_body["user"]["is_admin"] is False
+                assert bob_body["user"]["status"] == "pending"
+                bob_id = bob_body["user"]["id"]
+
+                # Pending user cannot login yet.
+                bob_login_pending = await guest_client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "bob_member", "password": "MemberPassword1!"},
+                )
+                assert bob_login_pending.status_code == 403
+                assert bob_login_pending.json()["error"]["code"] == "account_pending"
+
+                # Wrong password still returns 401 without leaking pending status.
+                bob_bad_pw = await guest_client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "bob_member", "password": "WrongPassword1!"},
+                )
+                assert bob_bad_pw.status_code == 401
+
+                # 5. Second guest uses the 2nd slot; 3rd attempt fails as exhausted.
+                r_carol = await guest2_client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "carol_pending",
+                        "password": "MemberPassword2!",
+                        "invite_code": invite_code,
+                    },
+                )
+                assert r_carol.status_code == 201
+                carol_id = r_carol.json()["user"]["id"]
+
+                r_exhausted = await guest2_client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "dave_blocked",
+                        "password": "MemberPassword3!",
+                        "invite_code": invite_code,
+                    },
+                )
+                assert r_exhausted.status_code == 403
+
+                # Exhausted invite code can no longer be revealed.
+                reveal_exhausted = await admin_client.get(
+                    f"/api/v1/admin/invites/{invite_id}/reveal"
+                )
+                assert reveal_exhausted.status_code == 409
+                assert reveal_exhausted.headers.get("cache-control") == "no-store"
+
+                # 6. Admin sees both pending users, approves Bob, rejects Carol.
+                users_list = (await admin_client.get("/api/v1/admin/users")).json()
+                assert users_list["pending_count"] == 2
+
+                approved = await admin_client.post(f"/api/v1/admin/users/{bob_id}/approve")
+                assert approved.status_code == 200
+                assert approved.json()["user"]["status"] == "active"
+                assert approved.json()["user"]["approved_at"] is not None
+
+                rejected = await admin_client.post(f"/api/v1/admin/users/{carol_id}/reject")
+                assert rejected.status_code == 204
+
+                # 7. Bob can now login, create a memory + MCP token, but cannot access admin APIs.
+                bob_login = await guest_client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "bob_member", "password": "MemberPassword1!"},
+                )
+                assert bob_login.status_code == 200
+                assert bob_login.json()["user"]["is_admin"] is False
+
+                bob_admin_denied = await guest_client.get("/api/v1/admin/users")
+                assert bob_admin_denied.status_code == 403
+                bob_invite_denied = await guest_client.post("/api/v1/admin/invites", json={})
+                assert bob_invite_denied.status_code == 403
+
+                bob_mem = await guest_client.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "fact",
+                        "title": "Bob private fact",
+                        "content": "Owned by bob",
+                        "tags": ["bob"],
+                    },
+                )
+                assert bob_mem.status_code == 201
+
+                bob_tok = await guest_client.post("/api/v1/tokens", json={"name": "bob-cli"})
+                assert bob_tok.status_code == 201
+                bob_bearer = bob_tok.json()["plaintext_token"]
+
+                mcp_payload = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/list",
+                    "params": {},
+                }
+                mcp_headers = {
+                    "Authorization": f"Bearer {bob_bearer}",
+                    "Accept": "application/json, text/event-stream",
+                    "Content-Type": "application/json",
+                }
+                mcp_ok = await guest_client.post("/mcp", json=mcp_payload, headers=mcp_headers)
+                assert mcp_ok.status_code == 200
+
+                # 8. Admin disables Bob -> existing session, MCP Bearer token, and login all fail.
+                disabled = await admin_client.post(f"/api/v1/admin/users/{bob_id}/disable")
+                assert disabled.status_code == 200
+                assert disabled.json()["user"]["status"] == "disabled"
+
+                assert (await guest_client.get("/api/v1/auth/me")).status_code == 401
+                mcp_disabled = await guest_client.post(
+                    "/mcp", json=mcp_payload, headers=mcp_headers
+                )
+                assert mcp_disabled.status_code == 401
+                assert mcp_disabled.json()["error"]["message"] == "Account is not active"
+
+                login_disabled = await guest_client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "bob_member", "password": "MemberPassword1!"},
+                )
+                assert login_disabled.status_code == 403
+                assert login_disabled.json()["error"]["code"] == "account_disabled"
+
+                # 9. Admin re-enables Bob -> login and MCP work again.
+                enabled = await admin_client.post(f"/api/v1/admin/users/{bob_id}/enable")
+                assert enabled.status_code == 200
+                assert enabled.json()["user"]["status"] == "active"
+
+                assert (
+                    await guest_client.post(
+                        "/api/v1/auth/login",
+                        json={"username": "bob_member", "password": "MemberPassword1!"},
+                    )
+                ).status_code == 200
+                assert (
+                    await guest_client.post("/mcp", json=mcp_payload, headers=mcp_headers)
+                ).status_code == 200
+
+                # 10. Admin cannot disable or delete themselves.
+                assert (
+                    await admin_client.post(f"/api/v1/admin/users/{admin_id}/disable")
+                ).status_code == 403
+                assert (
+                    await admin_client.delete(f"/api/v1/admin/users/{admin_id}")
+                ).status_code == 403
+
+                # 11. Revoked or expired invite codes cannot be used or revealed.
+                inv2 = await admin_client.post(
+                    "/api/v1/admin/invites",
+                    json={"note": "revoke-me", "max_uses": 3, "expires_in_days": 30},
+                )
+                inv2_id = inv2.json()["invite"]["id"]
+                inv2_code = inv2.json()["plaintext_code"]
+                rev = await admin_client.delete(f"/api/v1/admin/invites/{inv2_id}")
+                assert rev.status_code == 200
+                assert rev.json()["invite"]["revoked_at"] is not None
+                assert rev.json()["invite"]["can_copy"] is False
+
+                assert (
+                    await admin_client.get(f"/api/v1/admin/invites/{inv2_id}/reveal")
+                ).status_code == 409
+                assert (
+                    await guest2_client.post(
+                        "/api/v1/auth/register",
+                        json={
+                            "username": "revoked_try",
+                            "password": "MemberPassword9!",
+                            "invite_code": inv2_code,
+                        },
+                    )
+                ).status_code == 403
+
+                # Test expired invite rejection.
+                inv3 = await admin_client.post(
+                    "/api/v1/admin/invites",
+                    json={"note": "expire-me", "max_uses": 1, "expires_in_days": 1},
+                )
+                inv3_id = inv3.json()["invite"]["id"]
+                inv3_code = inv3.json()["plaintext_code"]
+                async with engine.begin() as conn:
+                    await conn.execute(
+                        text("UPDATE invite_codes SET expires_at = :past WHERE id = :iid"),
+                        {"past": datetime.now(UTC) - timedelta(minutes=5), "iid": inv3_id},
+                    )
+                assert (
+                    await guest2_client.post(
+                        "/api/v1/auth/register",
+                        json={
+                            "username": "expired_try",
+                            "password": "MemberPassword9!",
+                            "invite_code": inv3_code,
+                        },
+                    )
+                ).status_code == 403
+
+                # 12. Admin deletes Bob -> Bob and cascade memories/tokens are removed.
+                deleted = await admin_client.delete(f"/api/v1/admin/users/{bob_id}")
+                assert deleted.status_code == 204
+                assert (await guest_client.get("/api/v1/auth/me")).status_code == 401
+                assert (
+                    await guest_client.post("/mcp", json=mcp_payload, headers=mcp_headers)
+                ).status_code == 401
+                async with engine.connect() as conn:
+                    bob_mems = (
+                        await conn.execute(
+                            text("SELECT COUNT(*) FROM memories WHERE user_id = :uid"),
+                            {"uid": bob_id},
+                        )
+                    ).scalar_one()
+                    assert bob_mems == 0
+            finally:
+                await engine.dispose()

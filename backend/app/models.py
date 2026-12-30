@@ -70,15 +70,62 @@ def new_audit_id() -> str:
     return _short_id("aud")
 
 
+def new_invite_id() -> str:
+    return _short_id("inv")
+
+
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'active', 'disabled')",
+            name="ck_users_status_valid",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True, default=new_user_id)
     username: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
+    invited_by_code_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("invite_codes.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     next_memory_seq: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("1")
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class InviteCode(Base):
+    __tablename__ = "invite_codes"
+    __table_args__ = (
+        CheckConstraint("max_uses >= 1", name="ck_invite_codes_max_uses_positive"),
+        CheckConstraint(
+            "used_count >= 0 AND used_count <= max_uses",
+            name="ck_invite_codes_used_count_bounds",
+        ),
+        Index("idx_invite_codes_created_at", text("created_at DESC")),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True, default=new_invite_id)
+    created_by: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    code_prefix: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    code_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    max_uses: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    used_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

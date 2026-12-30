@@ -1,15 +1,22 @@
 import { onlineManager } from '@tanstack/react-query';
 import type {
+  AdminUserListResponse,
+  AdminUserSingleResponse,
   ApiErrorEnvelope,
   AuditListParams,
   AuditListResponse,
   AuthConfig,
+  AuthRegisterResponse,
   AuthResponse,
+  CreateInvitePayload,
+  CreateInviteResponse,
   CreateMemoryPayload,
   CreateMemoryResponse,
   CreateTokenPayload,
   CreateTokenResponse,
   HealthResponse,
+  InviteCodeListResponse,
+  InviteRevealResponse,
   MemoriesListParams,
   MemoriesListResponse,
   MemoryActionResponse,
@@ -20,6 +27,7 @@ import type {
   MemoryReembedResponse,
   RecallDebugRequest,
   RecallDebugResponse,
+  RevokeInviteResponse,
   RevokeTokenResponse,
   SimilarMemory,
   TaxonomyResponse,
@@ -262,10 +270,13 @@ export const api = {
     });
   },
 
-  register(username: string, password: string): Promise<AuthResponse> {
-    return apiFetch<AuthResponse>('/api/v1/auth/register', {
+  register(username: string, password: string, inviteCode?: string): Promise<AuthRegisterResponse> {
+    const trimmedCode = inviteCode?.trim();
+    return apiFetch<AuthRegisterResponse>('/api/v1/auth/register', {
       method: 'POST',
-      body: { username, password },
+      body: trimmedCode
+        ? { username, password, invite_code: trimmedCode }
+        : { username, password },
     });
   },
 
@@ -388,5 +399,63 @@ export const api = {
       offset: params.offset,
     });
     return apiFetch<AuditListResponse>(`/api/v1/audit${qs}`, { signal });
+  },
+
+  listAdminInvites(signal?: AbortSignal): Promise<InviteCodeListResponse> {
+    return apiFetch<InviteCodeListResponse>('/api/v1/admin/invites', { signal });
+  },
+
+  createAdminInvite(payload: CreateInvitePayload): Promise<CreateInviteResponse> {
+    return apiFetch<CreateInviteResponse>('/api/v1/admin/invites', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  revealAdminInvite(id: string): Promise<InviteRevealResponse> {
+    return apiFetch<InviteRevealResponse>(`/api/v1/admin/invites/${encodeURIComponent(id)}/reveal`);
+  },
+
+  revokeAdminInvite(id: string): Promise<RevokeInviteResponse> {
+    return apiFetch<RevokeInviteResponse>(`/api/v1/admin/invites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listAdminUsers(signal?: AbortSignal): Promise<AdminUserListResponse> {
+    return apiFetch<AdminUserListResponse>('/api/v1/admin/users', { signal });
+  },
+
+  approveAdminUser(id: string): Promise<AdminUserSingleResponse> {
+    return apiFetch<AdminUserSingleResponse>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/approve`,
+      { method: 'POST' },
+    );
+  },
+
+  rejectAdminUser(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+    });
+  },
+
+  disableAdminUser(id: string): Promise<AdminUserSingleResponse> {
+    return apiFetch<AdminUserSingleResponse>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/disable`,
+      { method: 'POST' },
+    );
+  },
+
+  enableAdminUser(id: string): Promise<AdminUserSingleResponse> {
+    return apiFetch<AdminUserSingleResponse>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/enable`,
+      { method: 'POST' },
+    );
+  },
+
+  deleteAdminUser(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 };

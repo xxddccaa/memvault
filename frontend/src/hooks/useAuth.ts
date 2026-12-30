@@ -650,11 +650,20 @@ export function useAuth(options: UseAuthOptions = {}) {
 
   const registerMutation = useMutation({
     networkMode: 'always',
-    mutationFn: ({ username, password }: { username: string; password: string }) =>
-      api.register(username, password),
+    mutationFn: ({
+      username,
+      password,
+      inviteCode,
+    }: {
+      username: string;
+      password: string;
+      inviteCode?: string;
+    }) => api.register(username, password, inviteCode),
     onSuccess: (data) => {
-      applyAuthenticatedSession(data.user);
-      broadcastSessionChange('register', data.user.id);
+      if (!data.pending_approval) {
+        applyAuthenticatedSession(data.user);
+        broadcastSessionChange('register', data.user.id);
+      }
     },
   });
 

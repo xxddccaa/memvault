@@ -16,17 +16,22 @@ from app.config import Settings, get_settings
 from app.db import configure_database, dispose_database
 from app.exceptions import MemVaultError
 from app.mcp_server import BearerAuthMcpApp, build_mcp_transport_security, create_mcp_server
-from app.routers import audit, auth, health, memories, recall, taxonomy, tokens
+from app.routers import admin, audit, auth, health, memories, recall, taxonomy, tokens
 from app.services.embedding import EmbeddingClient, get_embedding_client
 
-_TOKEN_REVEAL_PATH_RE = re.compile(r"^/api/v1/tokens/[^/]+/reveal/?$")
+_SECRET_REVEAL_PATH_RE = re.compile(
+    r"^/api/v1/(?:tokens/[^/]+/reveal|admin/invites/[^/]+/reveal)/?$"
+)
 
 
 def _is_token_reveal_request(request: Request) -> bool:
     route = request.scope.get("route")
-    if getattr(route, "path", None) == "/api/v1/tokens/{token_id}/reveal":
+    if getattr(route, "path", None) in {
+        "/api/v1/tokens/{token_id}/reveal",
+        "/api/v1/admin/invites/{invite_id}/reveal",
+    }:
         return True
-    return bool(_TOKEN_REVEAL_PATH_RE.match(request.url.path))
+    return bool(_SECRET_REVEAL_PATH_RE.match(request.url.path))
 
 
 def _apply_reveal_no_store(request: Request, response: JSONResponse) -> JSONResponse:
@@ -141,6 +146,7 @@ def create_app(
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(admin.router)
     app.include_router(taxonomy.router)
     app.include_router(memories.router)
     app.include_router(recall.router)

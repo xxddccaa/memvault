@@ -257,8 +257,8 @@ async def clean_database() -> AsyncIterator[None]:
             )
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE mcp_audit_logs, memory_revisions, memories, api_tokens, users "
-                    "RESTART IDENTITY CASCADE"
+                    "TRUNCATE TABLE mcp_audit_logs, memory_revisions, memories, api_tokens, "
+                    "invite_codes, users RESTART IDENTITY CASCADE"
                 )
             )
     finally:
@@ -311,11 +311,15 @@ async def client(
 
 
 async def register_user(
-    client: AsyncClient, username: str, password: str = "StrongPass123!"
+    client: AsyncClient,
+    username: str,
+    password: str = "StrongPass123!",
+    invite_code: str | None = None,
 ) -> dict[str, Any]:
-    resp = await client.post(
-        "/api/v1/auth/register", json={"username": username, "password": password}
-    )
+    payload: dict[str, Any] = {"username": username, "password": password}
+    if invite_code is not None:
+        payload["invite_code"] = invite_code
+    resp = await client.post("/api/v1/auth/register", json=payload)
     assert resp.status_code == 201, resp.text
     return resp.json()["user"]
 
@@ -326,5 +330,52 @@ async def create_user_client(
     password: str = "StrongPass123!",
 ) -> tuple[AsyncClient, dict[str, Any]]:
     ac = AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:8200")
-    user = await register_user(ac, username, password)
-    return ac, user
+    conf = (await ac.get("/api/v1/auth/config")).json()
+    if not conf["has_users"]:
+        user = await register_user(ac, username, password)
+        return ac, user
+
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from app.db import get_session_factory
+    from app.models import InviteCode, User, new_invite_id
+    from app.security import encrypt_invite_code, generate_invite_code
+
+    plaintext, prefix, code_hash = generate_invite_code()
+    async with get_session_factory()() as db:
+        admin = (
+            await db.execute(select(User).where(User.is_admin.is_(True)).limit(1))
+        ).scalar_one_or_none()
+        invite = InviteCode(
+            id=new_invite_id(),
+            created_by=admin.id if admin else None,
+            note="test-helper",
+            code_prefix=prefix,
+            code_hash=code_hash,
+            code_ciphertext=encrypt_invite_code(plaintext, TEST_SECRET_KEY),
+            max_uses=1,
+        )
+        db.add(invite)
+        await db.commit()
+
+    reg = await ac.post(
+        "/api/v1/auth/register",
+        json={"username": username, "password": password, "invite_code": plaintext},
+    )
+    assert reg.status_code == 201, reg.text
+    user_id = reg.json()["user"]["id"]
+
+    async with get_session_factory()() as db:
+        db_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
+        db_user.status = "active"
+        db_user.approved_at = datetime.now(UTC)
+        await db.commit()
+
+    login = await ac.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert login.status_code == 200, login.text
+    return ac, login.json()["user"]

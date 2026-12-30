@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 CategoryLiteral = Literal["preference", "decision", "pitfall", "architecture", "workflow", "fact"]
 StatusLiteral = Literal["active", "superseded", "archived"]
+UserStatusLiteral = Literal["pending", "active", "disabled"]
 ToolNameLiteral = Literal[
     "list_memory_scopes_and_tags",
     "recall_memories",
@@ -78,12 +79,16 @@ class UserOut(BaseModel):
 
     id: str
     username: str
+    is_admin: bool = False
+    status: UserStatusLiteral = "active"
     created_at: datetime
 
 
 class AuthConfigOut(BaseModel):
     registration_enabled: bool
     has_users: bool
+    invite_required: bool = False
+    approval_required: bool = False
     public_url: str
 
 
@@ -91,9 +96,15 @@ class AuthUserResponse(BaseModel):
     user: UserOut
 
 
+class AuthRegisterResponse(BaseModel):
+    user: UserOut
+    pending_approval: bool = False
+
+
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=40)
     password: str = Field(..., min_length=8, max_length=256)
+    invite_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("username")
     @classmethod
@@ -102,6 +113,14 @@ class RegisterRequest(BaseModel):
         if not USERNAME_RE.match(cleaned):
             raise ValueError("username must be 3-40 chars matching ^[a-zA-Z0-9_.-]+$")
         return cleaned
+
+    @field_validator("invite_code")
+    @classmethod
+    def normalize_optional_invite_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class LoginRequest(BaseModel):
@@ -573,3 +592,79 @@ class HealthResponse(BaseModel):
     embed_configured: bool
     embed_model: str
     embed_dim: int
+
+
+class InviteCodeItem(BaseModel):
+    id: str
+    note: str | None = None
+    code_prefix: str
+    max_uses: int
+    used_count: int
+    remaining_uses: int
+    expires_at: datetime | None = None
+    is_expired: bool = False
+    is_exhausted: bool = False
+    can_copy: bool = False
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+
+class InviteCodeListResponse(BaseModel):
+    items: list[InviteCodeItem]
+
+
+class InviteCodeCreateRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=120)
+    max_uses: int = Field(default=1, ge=1, le=100)
+    expires_in_days: int | None = Field(default=7, ge=1, le=3650)
+
+    @field_validator("note")
+    @classmethod
+    def clean_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("max_uses", "expires_in_days", mode="before")
+    @classmethod
+    def reject_bool_numbers(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be an integer")
+        return value
+
+
+class InviteCodeCreateResponse(BaseModel):
+    invite: InviteCodeItem
+    plaintext_code: str
+
+
+class InviteCodeRevealResponse(BaseModel):
+    id: str
+    plaintext_code: str
+
+
+class InviteCodeSingleResponse(BaseModel):
+    invite: InviteCodeItem
+
+
+class AdminUserItem(BaseModel):
+    id: str
+    username: str
+    is_admin: bool
+    status: UserStatusLiteral
+    invited_by_code_prefix: str | None = None
+    invited_by_note: str | None = None
+    memory_count: int = 0
+    active_token_count: int = 0
+    approved_at: datetime | None = None
+    created_at: datetime
+
+
+class AdminUserListResponse(BaseModel):
+    items: list[AdminUserItem]
+    pending_count: int = 0
+
+
+class AdminUserSingleResponse(BaseModel):
+    user: AdminUserItem
