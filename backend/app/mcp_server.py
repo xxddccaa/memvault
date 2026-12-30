@@ -316,7 +316,9 @@ class AuditedFastMCP(FastMCP):
         state = _McpCallAuditState(
             tool_name=name[:120],
             scope=raw_scope if isinstance(raw_scope, str) and raw_scope.strip() else None,
-            query_text=raw_query if isinstance(raw_query, str) and raw_query.strip() else None,
+            query_text=(
+                raw_query.strip() if isinstance(raw_query, str) and raw_query.strip() else None
+            ),
         )
         started = time.perf_counter()
         state_token = _mcp_call_audit_var.set(state)
@@ -494,7 +496,7 @@ def create_mcp_server(
         state = _get_audit_state("recall_memories")
         norm_scope = normalize_scope(scope) if scope and scope.strip() else None
         state.scope = norm_scope or state.scope
-        state.query_text = query or None
+        state.query_text = query.strip() or None
         norm_tags = normalize_tags(tags) if tags else []
         embed_client = embed_client_provider()
         async with get_session_factory()() as db:

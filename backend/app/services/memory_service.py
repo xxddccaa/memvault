@@ -212,7 +212,7 @@ async def get_memory_insights(
         )
     ).scalars().all()
 
-    trimmed_q = func.btrim(McpAuditLog.query_text)
+    trimmed_q = func.btrim(McpAuditLog.query_text, " \t\r\n")
     norm_q = func.lower(trimmed_q)
     last_miss_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count == 0)
     last_hit_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count > 0)
@@ -1383,9 +1383,12 @@ async def reembed_memories(
     embed_client: EmbeddingClient,
     user_id: str | None = None,
     reembed_all: bool = False,
+    active_only: bool = True,
     batch_size: int = 32,
 ) -> MemoryReembedResponse:
-    base_filters: list[Any] = [Memory.status == "active"]
+    base_filters: list[Any] = []
+    if active_only:
+        base_filters.append(Memory.status == "active")
     if user_id is not None:
         base_filters.append(Memory.user_id == user_id)
     if not reembed_all:
@@ -1450,6 +1453,7 @@ async def reembed_memories(
         lock_stmt = (
             select(Memory)
             .where(*lock_filters)
+            .order_by(Memory.id.asc())
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -1467,7 +1471,9 @@ async def reembed_memories(
             succeeded += 1
         await db.commit()
 
-    remaining_filters: list[Any] = [Memory.status == "active", Memory.embedding.is_(None)]
+    remaining_filters: list[Any] = [Memory.embedding.is_(None)]
+    if active_only:
+        remaining_filters.append(Memory.status == "active")
     if user_id is not None:
         remaining_filters.append(Memory.user_id == user_id)
     remaining_stmt = select(func.count(Memory.id)).where(*remaining_filters)
@@ -1570,9 +1576,11 @@ async def hybrid_recall(
     if not cleaned_query:
         stmt = select(Memory, has_embedding_expr).options(defer(Memory.embedding)).where(*filters)
         if not query_tag_set:
-            stmt = stmt.order_by(Memory.pinned.desc(), Memory.updated_at.desc()).limit(
-                bounded_limit
-            )
+            stmt = stmt.order_by(
+                Memory.pinned.desc(),
+                Memory.updated_at.desc(),
+                Memory.id.asc(),
+            ).limit(bounded_limit)
         browse_rows = (await db.execute(stmt)).all()
         ranked_browse: list[tuple[tuple[Any, ...], Memory, bool, RecallScores]] = []
         for row in browse_rows:
@@ -1587,9 +1595,10 @@ async def hybrid_recall(
                 6,
             )
             sort_key = (
-                1 if mem.pinned else 0,
-                tag_overlap,
-                mem.updated_at.timestamp(),
+                0 if mem.pinned else 1,
+                -tag_overlap,
+                -mem.updated_at.timestamp(),
+                mem.id,
             )
             ranked_browse.append(
                 (
@@ -1609,7 +1618,7 @@ async def hybrid_recall(
                     ),
                 )
             )
-        ranked_browse.sort(key=lambda item: item[0], reverse=True)
+        ranked_browse.sort(key=lambda item: item[0])
         selected = ranked_browse[:bounded_limit]
         items = [
             RecallItemScored(

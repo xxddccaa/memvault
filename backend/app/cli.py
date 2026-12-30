@@ -28,6 +28,7 @@ async def reembed_memories(*, reembed_all: bool, batch_size: int = 32) -> int:
                 embed_client=embed_client,
                 user_id=None,
                 reembed_all=reembed_all,
+                active_only=False,
                 batch_size=batch_size,
             )
             print(

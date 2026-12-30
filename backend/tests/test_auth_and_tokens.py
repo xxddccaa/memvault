@@ -1360,7 +1360,18 @@ async def test_memory_insights_tracks_mcp_recalls_zero_hit_gaps_and_dormant_memo
                 4,
                 "recall_memories",
                 {
-                    "query": "  Redis Cluster Failover  ",
+                    "query": "  Redis Cluster Failover\n",
+                    "scope": "project:acme-web",
+                    "tags": ["nonexistent-gap-tag"],
+                    "strict_tags": True,
+                },
+            )
+            # Tab/newline-only browse calls must not pollute zero-hit knowledge gaps.
+            await _mcp_call(
+                40,
+                "recall_memories",
+                {
+                    "query": "\t\n",
                     "scope": "project:acme-web",
                     "tags": ["nonexistent-gap-tag"],
                     "strict_tags": True,

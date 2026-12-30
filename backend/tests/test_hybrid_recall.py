@@ -641,3 +641,50 @@ async def test_taxonomy_deferred_count_and_web_reembed_endpoint(app_factory) -> 
         finally:
             await alice.aclose()
             await bob.aclose()
+
+
+@pytest.mark.asyncio
+async def test_empty_query_browse_has_deterministic_tie_breaker(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "browse_tie_alice")
+        try:
+            items = [
+                {
+                    "scope": "global",
+                    "category": "fact",
+                    "title": f"Batch entry {i}",
+                    "content": f"Content {i}",
+                    "tags": ["batch"],
+                    "pinned": False,
+                    "status": "active",
+                }
+                for i in range(6)
+            ]
+            imp = await alice.post(
+                "/api/v1/memories/import",
+                json={
+                    "backup": {
+                        "schema_version": 1,
+                        "exported_at": "2026-12-30T00:00:00Z",
+                        "items": items,
+                    },
+                    "conflict_mode": "skip",
+                },
+            )
+            assert imp.status_code == 200
+            assert imp.json()["imported"] == 6
+
+            r6 = (
+                await alice.post("/api/v1/recall/debug", json={"query": "", "limit": 6})
+            ).json()["results"]
+            ids_6 = [item["memory"]["id"] for item in r6]
+            assert len(ids_6) == 6
+
+            for lim in (1, 2, 3, 4):
+                r_lim = (
+                    await alice.post("/api/v1/recall/debug", json={"query": "", "limit": lim})
+                ).json()["results"]
+                assert [item["memory"]["id"] for item in r_lim] == ids_6[:lim]
+        finally:
+            await alice.aclose()

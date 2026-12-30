@@ -1523,5 +1523,55 @@ async def test_shared_reembed_skips_memory_edited_during_embedding(app_factory) 
                 ).scalar_one()
                 assert refreshed.content == "PostgreSQL"
                 assert refreshed.embedding_model == embed.model
+
+            # CLI mode (active_only=False) also backfills/rebuilds archived memories so later
+            # restore keeps consistent vectors, while Web mode (active_only=True) stays active-only.
+            embed.failing = True
+            archived_mem = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "fact",
+                        "title": "Archived deferred note",
+                        "content": "Historical Redis note",
+                        "tags": ["db"],
+                        "force": True,
+                    },
+                )
+            ).json()["memory"]
+            arch_resp = await alice.post(
+                f"/api/v1/memories/{archived_mem['id']}/archive",
+                json={"reason": "historical"},
+            )
+            assert arch_resp.status_code == 200
+
+            embed.failing = False
+            async with get_session_factory()() as db:
+                web_res = await memory_service.reembed_user_memories(
+                    db,
+                    user_id=created["id"] and (
+                        await db.execute(select(Memory.user_id).where(Memory.id == created["id"]))
+                    ).scalar_one(),
+                    embed_client=embed,
+                )
+                assert web_res.processed == 0
+
+                cli_res = await memory_service.reembed_memories(
+                    db,
+                    embed_client=embed,
+                    user_id=None,
+                    reembed_all=False,
+                    active_only=False,
+                )
+                assert cli_res.processed == 1
+                assert cli_res.succeeded == 1
+                assert cli_res.remaining == 0
+
+                restored_row = (
+                    await db.execute(select(Memory).where(Memory.id == archived_mem["id"]))
+                ).scalar_one()
+                assert restored_row.embedding is not None
+                assert restored_row.embedding_model == embed.model
         finally:
             await alice.aclose()

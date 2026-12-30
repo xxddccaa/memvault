@@ -182,7 +182,7 @@ Progressive Disclosure (`recall_memories` output):
   - `200 { "user": { "id": "usr_...", "username": "...", "is_admin": true, "status": "active", "created_at": "..." } }` (sets `mv_session` cookie)
   - `401` on invalid credentials; `403` if account is `pending` or `disabled`
   - `429` (`rate_limited`, with `Retry-After` header) when exceeding `MEMVAULT_AUTH_RATE_LIMIT_PER_MIN` per IP per 60s window
-- `POST /api/v1/auth/change-password` → `204` (verifies current password, increments `session_version`, re-issues current session cookie)
+- `POST /api/v1/auth/change-password` → `200 { "user": { "id": "usr_...", "username": "...", "is_admin": true, "status": "active", "created_at": "..." } }` (verifies current password, increments `session_version`, re-issues current session cookie)
 - `POST /api/v1/auth/logout` → `204` (clears cookie)
 - `GET /api/v1/auth/me` → `200 { "user": { "id": "usr_...", "username": "...", "is_admin": true, "status": "active", "created_at": "..." } }` or `401`
 
@@ -245,7 +245,8 @@ Progressive Disclosure (`recall_memories` output):
     ```
 - `POST /api/v1/memories`
   - Body: `{ "scope": "global", "category": "decision", "title": "...", "content": "...", "tags": ["..."], "pinned": false, "supersedes_id": null, "force": false }`
-  - If `force=false` and same-scope active memory has cosine similarity `>= 0.88`, returns `409` (without consuming `next_memory_seq`):
+  - Blank/whitespace `supersedes_id` is normalized to `null`. When `supersedes_id` references a non-active (`archived` / `superseded`) memory, returns `409 memory_not_active`.
+  - If `force=false`, `supersedes_id` is `null`, and a same-scope active memory has cosine similarity `>= 0.88`, returns `409` (without consuming `next_memory_seq`):
     ```json
     {
       "error": { "code": "duplicate_suspected", "message": "Similar active memory already exists" },
