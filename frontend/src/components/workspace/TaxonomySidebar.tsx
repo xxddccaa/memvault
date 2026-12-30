@@ -51,7 +51,18 @@ export function TaxonomySidebar({
     categoryCounts.set(item.category, item.count);
   }
 
-  const totalActive = taxonomy?.status_counts.active ?? 0;
+  const totalForStatus = taxonomy?.status_counts[filters.status] ?? 0;
+  const topTags = (taxonomy?.tags ?? []).slice(0, 24);
+  const visibleTags = (() => {
+    if (!filters.tag) {
+      return topTags;
+    }
+    if (topTags.some((item) => item.tag === filters.tag)) {
+      return topTags;
+    }
+    const matched = (taxonomy?.tags ?? []).find((item) => item.tag === filters.tag);
+    return [{ tag: filters.tag, count: matched?.count ?? 0 }, ...topTags];
+  })();
 
   return (
     <aside
@@ -136,12 +147,15 @@ export function TaxonomySidebar({
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">全部空间</span>
                 </span>
-                <span className="tabular-nums shrink-0 text-[11px] opacity-80">{totalActive}</span>
+                <span className="tabular-nums shrink-0 text-[11px] opacity-80">{totalForStatus}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => onChangeFilters({ scope: 'global' })}
+                onClick={() =>
+                  onChangeFilters({ scope: filters.scope === 'global' ? undefined : 'global' })
+                }
+                aria-pressed={filters.scope === 'global'}
                 className={`mv-interactive mv-touch-target flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left ${
                   filters.scope === 'global'
                     ? 'bg-accent-subtle text-accent font-medium'
@@ -153,7 +167,7 @@ export function TaxonomySidebar({
                   <span className="truncate">全局通用 (global)</span>
                 </span>
                 <span className="tabular-nums shrink-0 text-[11px] opacity-80">
-                  {globalEntry?.active_count ?? 0}
+                  {globalEntry?.filtered_count ?? globalEntry?.active_count ?? 0}
                 </span>
               </button>
 
@@ -164,7 +178,10 @@ export function TaxonomySidebar({
                     key={item.scope}
                     type="button"
                     title={item.scope}
-                    onClick={() => onChangeFilters({ scope: item.scope })}
+                    onClick={() =>
+                      onChangeFilters({ scope: selected ? undefined : item.scope })
+                    }
+                    aria-pressed={selected}
                     className={`mv-interactive mv-touch-target flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left ${
                       selected
                         ? 'bg-accent-subtle text-accent font-medium'
@@ -178,7 +195,7 @@ export function TaxonomySidebar({
                       </span>
                     </span>
                     <span className="tabular-nums shrink-0 text-[11px] opacity-80">
-                      {item.active_count}
+                      {item.filtered_count ?? item.active_count}
                     </span>
                   </button>
                 );
@@ -242,11 +259,11 @@ export function TaxonomySidebar({
             </div>
           ) : isPaused ? (
             <p className="px-2 text-[11px] text-fg-muted">离线暂停加载</p>
-          ) : (taxonomy?.tags ?? []).length === 0 ? (
+          ) : visibleTags.length === 0 ? (
             <p className="px-2 text-[11px] text-fg-muted">暂无标签</p>
           ) : (
             <div className="flex flex-wrap gap-1 px-1">
-              {(taxonomy?.tags ?? []).slice(0, 24).map((t) => {
+              {visibleTags.map((t) => {
                 const selected = filters.tag === t.tag;
                 return (
                   <button

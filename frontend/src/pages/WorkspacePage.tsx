@@ -14,6 +14,7 @@ import type {
   MemoryImportConflictMode,
   MemoryItem,
   SimilarMemory,
+  TaxonomyResponse,
   UpdateMemoryPayload,
 } from '../api/types';
 import { Button } from '../components/ui/Button';
@@ -236,8 +237,13 @@ export function WorkspacePage({
   }, [searchText]);
 
   const taxonomyQuery = useQuery({
-    queryKey: ['taxonomy'],
-    queryFn: ({ signal }) => api.getTaxonomy(signal),
+    queryKey: ['taxonomy', filters.status, filters.scope ?? '', filters.category ?? ''],
+    queryFn: ({ signal }) =>
+      api.getTaxonomy(signal, {
+        status: filters.status,
+        scope: filters.scope,
+        category: filters.category,
+      }),
   });
 
   const listQuery = useInfiniteQuery({
@@ -641,8 +647,35 @@ export function WorkspacePage({
   };
 
   const handleChangeFilters = (patch: Partial<WorkspaceFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => {
+      const next: WorkspaceFilters = { ...prev, ...patch };
+      // Clear stale tag selection when switching status/scope/category unless explicitly set in patch.
+      const facetChanged =
+        ('status' in patch && patch.status !== prev.status) ||
+        ('scope' in patch && patch.scope !== prev.scope) ||
+        ('category' in patch && patch.category !== prev.category);
+      if (facetChanged && !('tag' in patch)) {
+        next.tag = undefined;
+      }
+      return next;
+    });
     setMobileFilterOpen(false);
+  };
+
+  const handleSelectTagFromDetail = (tag: string) => {
+    const detailStatus = detailQuery.data?.memory.status ?? filters.status;
+    setSearchText('');
+    setDebouncedQuery('');
+    setFilters((prev) => {
+      const alreadySameOnlyTag =
+        prev.tag === tag && !prev.scope && !prev.category && prev.status === detailStatus;
+      if (alreadySameOnlyTag) {
+        return { status: detailStatus };
+      }
+      return { status: detailStatus, tag };
+    });
+    setMobileFilterOpen(false);
+    setMobileShowingDetail(false);
   };
 
   const handleClearFilters = () => {
@@ -699,8 +732,16 @@ export function WorkspacePage({
     }
   };
 
-  const availableScopes = (taxonomyQuery.data?.scopes ?? []).map((s) => s.scope);
-  const suggestedTags = taxonomyQuery.data?.tags ?? [];
+  const unscopedTaxonomy = queryClient.getQueryData<TaxonomyResponse>([
+    'taxonomy',
+    'active',
+    '',
+    '',
+  ]);
+  const availableScopes = ((unscopedTaxonomy ?? taxonomyQuery.data)?.scopes ?? []).map(
+    (s) => s.scope,
+  );
+  const suggestedTags = (unscopedTaxonomy ?? taxonomyQuery.data)?.tags ?? [];
   const deferredEmbeddingCount = taxonomyQuery.data?.deferred_embedding_count ?? 0;
   const hasActiveFilters = Boolean(
     filters.scope || filters.category || filters.tag || filters.status !== 'active',
@@ -792,6 +833,8 @@ export function WorkspacePage({
           onSelectMemory={handleSelectMemory}
           onCreateNew={handleCreateNew}
           hasActiveFilters={hasActiveFilters}
+          activeFilters={filters}
+          onChangeFilters={handleChangeFilters}
           onClearFilters={handleClearFilters}
           onOpenMobileFilters={() => setMobileFilterOpen(true)}
           hasMore={Boolean(listQuery.hasNextPage)}
@@ -895,7 +938,7 @@ export function WorkspacePage({
               await deleteMutation.mutateAsync(id);
             }}
             isDeleting={deleteMutation.isPending}
-            onSelectTag={(tag) => handleChangeFilters({ tag })}
+            onSelectTag={handleSelectTagFromDetail}
             onNavigateMemory={handleSelectMemory}
           />
         ) : (

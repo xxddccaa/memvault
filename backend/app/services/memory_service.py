@@ -917,11 +917,27 @@ async def delete_memory(db: AsyncSession, *, user_id: str, memory_id: str) -> No
     await db.commit()
 
 
-async def get_taxonomy(db: AsyncSession, *, user_id: str) -> TaxonomyResponse:
+async def get_taxonomy(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    scope: str | None = None,
+    category: str | None = None,
+    status: str = "active",
+) -> TaxonomyResponse:
+    norm_scope = normalize_scope(scope) if scope and scope.strip() else None
+    norm_category = category.strip() if category and category.strip() else None
+    norm_status = status.strip() if status and status.strip() else "active"
+
+    filtered_count_col = (
+        func.count(Memory.id)
+        if norm_status == "all"
+        else func.count(Memory.id).filter(Memory.status == norm_status)
+    )
     scope_stmt = (
         select(
             Memory.scope,
-            func.count(Memory.id).filter(Memory.status == "active").label("active_count"),
+            filtered_count_col.label("active_count"),
             func.count(Memory.id).label("total_count"),
         )
         .where(Memory.user_id == user_id)
@@ -940,9 +956,14 @@ async def get_taxonomy(db: AsyncSession, *, user_id: str) -> TaxonomyResponse:
         key=lambda s: (0 if s.scope == "global" else 1, -s.active_count, s.scope),
     )
 
+    cat_filters: list[Any] = [Memory.user_id == user_id]
+    if norm_status != "all":
+        cat_filters.append(Memory.status == norm_status)
+    if norm_scope is not None:
+        cat_filters.append(Memory.scope == norm_scope)
     cat_stmt = (
         select(Memory.category, func.count(Memory.id).label("count"))
-        .where(Memory.user_id == user_id, Memory.status == "active")
+        .where(*cat_filters)
         .group_by(Memory.category)
         .order_by(func.count(Memory.id).desc(), Memory.category.asc())
     )
@@ -951,18 +972,30 @@ async def get_taxonomy(db: AsyncSession, *, user_id: str) -> TaxonomyResponse:
         for row in (await db.execute(cat_stmt)).all()
     ]
 
+    tag_where = ["user_id = :user_id"]
+    tag_params: dict[str, Any] = {"user_id": user_id}
+    if norm_status != "all":
+        tag_where.append("status = :status")
+        tag_params["status"] = norm_status
+    if norm_scope is not None:
+        tag_where.append("scope = :scope")
+        tag_params["scope"] = norm_scope
+    if norm_category is not None:
+        tag_where.append("category = :category")
+        tag_params["category"] = norm_category
+
     tag_stmt = text(
-        """
-        SELECT tag, COUNT(*)::int AS count
+        f"""
+        SELECT tag, COUNT(DISTINCT id)::int AS count
         FROM memories, unnest(tags) AS tag
-        WHERE user_id = :user_id AND status = 'active'
+        WHERE {" AND ".join(tag_where)}
         GROUP BY tag
         ORDER BY count DESC, tag ASC
         """
     )
     tags = [
         TagStat(tag=row.tag, count=int(row.count))
-        for row in (await db.execute(tag_stmt, {"user_id": user_id})).all()
+        for row in (await db.execute(tag_stmt, tag_params)).all()
     ]
 
     status_stmt = (

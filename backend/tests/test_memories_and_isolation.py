@@ -1178,3 +1178,95 @@ async def test_export_uses_consistent_snapshot_under_concurrent_edit(
         finally:
             await alice.aclose()
             await editor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_scoped_taxonomy_and_tag_filtering_special_chars(app_factory) -> None:
+    app, _ = app_factory()
+    async with LifespanManager(app):
+        alice, _ = await create_user_client(app, "facet_alice")
+        try:
+            m_global = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "global",
+                        "category": "decision",
+                        "title": "Global C++ and CJK rule",
+                        "content": "Always compile with warnings.",
+                        "tags": ["C++", "# 中文 标签"],
+                    },
+                )
+            ).json()["memory"]
+            m_proj = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "project:acme-web",
+                        "category": "pitfall",
+                        "title": "Project C# gotcha",
+                        "content": "Watch out for nullable warnings.",
+                        "tags": ["c#", "acme-only"],
+                    },
+                )
+            ).json()["memory"]
+            m_arch = (
+                await alice.post(
+                    "/api/v1/memories",
+                    json={
+                        "scope": "project:acme-web",
+                        "category": "fact",
+                        "title": "Archived legacy tag entry",
+                        "content": "No longer active.",
+                        "tags": ["old-tag"],
+                        "force": True,
+                    },
+                )
+            ).json()["memory"]
+            arch_resp = await alice.post(
+                f"/api/v1/memories/{m_arch['id']}/archive",
+                json={"reason": "obsolete"},
+            )
+            assert arch_resp.status_code == 200
+
+            # Tag filtering works with special characters, CJK, and uppercase/# prefixes.
+            res_cpp = (await alice.get("/api/v1/memories", params={"tag": "#C++"})).json()
+            assert [item["id"] for item in res_cpp["items"]] == [m_global["id"]]
+
+            res_cjk = (await alice.get("/api/v1/memories", params={"tag": "中文-标签"})).json()
+            assert [item["id"] for item in res_cjk["items"]] == [m_global["id"]]
+
+            res_cs = (await alice.get("/api/v1/memories", params={"tag": "c#"})).json()
+            assert [item["id"] for item in res_cs["items"]] == [m_proj["id"]]
+
+            # Scoped taxonomy only exposes tags present in the selected scope/category/status,
+            # guaranteeing every returned tag produces >= 1 matching memory.
+            tax_proj = (
+                await alice.get("/api/v1/taxonomy", params={"scope": "project:acme-web"})
+            ).json()
+            proj_tags = {t["tag"]: t["count"] for t in tax_proj["tags"]}
+            assert proj_tags == {"acme-only": 1, "c#": 1}
+            assert "c++" not in proj_tags
+            assert "old-tag" not in proj_tags
+            assert {c["category"]: c["count"] for c in tax_proj["categories"]} == {"pitfall": 1}
+
+            for tag_name, expected_count in proj_tags.items():
+                filtered = (
+                    await alice.get(
+                        "/api/v1/memories",
+                        params={"scope": "project:acme-web", "tag": tag_name, "status": "active"},
+                    )
+                ).json()
+                assert filtered["total"] == expected_count
+
+            tax_arch = (
+                await alice.get("/api/v1/taxonomy", params={"status": "archived"})
+            ).json()
+            assert {t["tag"]: t["count"] for t in tax_arch["tags"]} == {"old-tag": 1}
+            proj_scope_stat = next(
+                s for s in tax_arch["scopes"] if s["scope"] == "project:acme-web"
+            )
+            assert proj_scope_stat["active_count"] == 1
+            assert proj_scope_stat["total_count"] == 2
+        finally:
+            await alice.aclose()

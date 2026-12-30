@@ -59,6 +59,13 @@ export interface TaxonomyScope {
   scope: string;
   active_count: number;
   total_count: number;
+  filtered_count?: number | null;
+}
+
+export interface TaxonomyParams {
+  scope?: string;
+  category?: MemoryCategory;
+  status?: MemoryStatus | 'all';
 }
 
 export interface TaxonomyCategory {

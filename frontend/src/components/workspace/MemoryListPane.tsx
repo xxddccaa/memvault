@@ -3,6 +3,7 @@ import { BookOpen, Filter, Pin, Plus, Search, WifiOff, X } from 'lucide-react';
 import type { MemoryItem } from '../../api/types';
 import {
   CATEGORY_LABEL_MAP,
+  STATUS_LABEL_MAP,
   formatRelativeTime,
   formatScopeLabel,
 } from '../../lib/domain';
@@ -11,6 +12,7 @@ import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { MemoryListSkeleton } from '../ui/Skeleton';
+import type { WorkspaceFilters } from './TaxonomySidebar';
 
 export interface MemoryListPaneProps {
   items: MemoryItem[];
@@ -27,6 +29,8 @@ export interface MemoryListPaneProps {
   onSelectMemory: (id: string) => void;
   onCreateNew: () => void;
   hasActiveFilters: boolean;
+  activeFilters?: WorkspaceFilters;
+  onChangeFilters?: (patch: Partial<WorkspaceFilters>) => void;
   onClearFilters: () => void;
   onOpenMobileFilters?: () => void;
   hasMore: boolean;
@@ -54,6 +58,8 @@ export function MemoryListPane({
   onSelectMemory,
   onCreateNew,
   hasActiveFilters,
+  activeFilters,
+  onChangeFilters,
   onClearFilters,
   onOpenMobileFilters,
   hasMore,
@@ -72,6 +78,38 @@ export function MemoryListPane({
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [resetScrollKey]);
+  const filterChips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+  if (activeFilters && onChangeFilters) {
+    if (activeFilters.status !== 'active') {
+      filterChips.push({
+        key: 'status',
+        label: `状态: ${STATUS_LABEL_MAP[activeFilters.status]}`,
+        onRemove: () => onChangeFilters({ status: 'active' }),
+      });
+    }
+    if (activeFilters.scope) {
+      filterChips.push({
+        key: 'scope',
+        label: `空间: ${formatScopeLabel(activeFilters.scope)}`,
+        onRemove: () => onChangeFilters({ scope: undefined }),
+      });
+    }
+    if (activeFilters.category) {
+      filterChips.push({
+        key: 'category',
+        label: `类别: ${CATEGORY_LABEL_MAP[activeFilters.category]}`,
+        onRemove: () => onChangeFilters({ category: undefined }),
+      });
+    }
+    if (activeFilters.tag) {
+      filterChips.push({
+        key: 'tag',
+        label: `#${activeFilters.tag}`,
+        onRemove: () => onChangeFilters({ tag: undefined }),
+      });
+    }
+  }
+
   return (
     <section
       aria-label="记忆列表"
@@ -85,10 +123,18 @@ export function MemoryListPane({
                 variant="secondary"
                 size="icon"
                 onClick={onOpenMobileFilters}
-                aria-label="打开筛选"
-                className="xl:hidden"
+                aria-label={
+                  filterChips.length > 0 ? `打开筛选（已选 ${filterChips.length} 项）` : '打开筛选'
+                }
+                className="relative xl:hidden"
               >
                 <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+                {filterChips.length > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-accent"
+                  />
+                ) : null}
               </Button>
             ) : null}
             <h1 className="truncate text-sm font-semibold text-fg">记忆清单</h1>
@@ -128,6 +174,39 @@ export function MemoryListPane({
             </button>
           ) : null}
         </div>
+
+        {filterChips.length > 0 ? (
+          <div
+            aria-label="当前筛选条件"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {filterChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-sm border border-accent-border bg-accent-subtle px-1.5 py-0.5 text-[11px] font-medium text-accent"
+              >
+                <span className="truncate">{chip.label}</span>
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`移除筛选 ${chip.label}`}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm hover:bg-accent/15"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+            {filterChips.length > 1 ? (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="text-[11px] text-fg-muted hover:text-accent hover:underline"
+              >
+                清空全部
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {deferredEmbeddingCount > 0 && onReembed ? (
           <div

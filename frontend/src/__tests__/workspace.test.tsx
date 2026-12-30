@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MemoryItem } from '../api/types';
 import { MemoryDetailPane } from '../components/workspace/MemoryDetailPane';
 import { WorkspacePage } from '../pages/WorkspacePage';
+import { normalizeTag } from '../lib/domain';
 import { jsonResponse, renderWithProviders } from './helpers';
 
 const BASE_MEMORY: MemoryItem = {
@@ -1505,5 +1506,148 @@ describe('WorkspacePage flows', () => {
       expect(screen.queryByText(/条活跃记忆待向量化/)).not.toBeInTheDocument();
     });
     expect(reembedCalls).toBe(2);
+  });
+
+  it('narrows sidebar tags by active scope, shows removable filter chips, and clears conflicting filters on detail tag click', async () => {
+    expect(normalizeTag('  #  Foo   Bar  ')).toBe('foo-bar');
+
+    const user = userEvent.setup();
+    const allMemories = [
+      {
+        id: 'mem_global1',
+        ref: 'M-1',
+        scope: 'global',
+        category: 'decision',
+        title: 'Global decision note',
+        content: 'Global body',
+        tags: ['global-only'],
+        pinned: false,
+        status: 'active',
+        superseded_by: null,
+        archive_reason: null,
+        has_embedding: true,
+        embedding_model: 'Qwen3-Embedding-0.6B',
+        created_at: '2026-12-30T00:00:00Z',
+        updated_at: '2026-12-30T00:00:00Z',
+      },
+      {
+        id: 'mem_proj1',
+        ref: 'M-2',
+        scope: 'project:acme-web',
+        category: 'pitfall',
+        title: 'Project pitfall note',
+        content: 'Project body',
+        tags: ['proj-only'],
+        pinned: false,
+        status: 'active',
+        superseded_by: null,
+        archive_reason: null,
+        has_embedding: true,
+        embedding_model: 'Qwen3-Embedding-0.6B',
+        created_at: '2026-12-30T00:05:00Z',
+        updated_at: '2026-12-30T00:05:00Z',
+      },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const parsed = new URL(url, 'http://127.0.0.1:8200');
+      if (parsed.pathname === '/api/v1/taxonomy') {
+        const scope = parsed.searchParams.get('scope');
+        const category = parsed.searchParams.get('category');
+        const matched = allMemories.filter(
+          (m) => (!scope || m.scope === scope) && (!category || m.category === category),
+        );
+        const tagMap = new Map<string, number>();
+        const catMap = new Map<string, number>();
+        for (const m of matched) {
+          catMap.set(m.category, (catMap.get(m.category) ?? 0) + 1);
+          for (const t of m.tags) {
+            tagMap.set(t, (tagMap.get(t) ?? 0) + 1);
+          }
+        }
+        return jsonResponse({
+          scopes: [
+            { scope: 'global', active_count: 1, total_count: 1, filtered_count: 1 },
+            { scope: 'project:acme-web', active_count: 1, total_count: 1, filtered_count: 1 },
+          ],
+          categories: Array.from(catMap.entries()).map(([c, count]) => ({ category: c, count })),
+          tags: Array.from(tagMap.entries()).map(([tag, count]) => ({ tag, count })),
+          status_counts: { active: 2, superseded: 0, archived: 0 },
+          pinned: [],
+          deferred_embedding_count: 0,
+        });
+      }
+      if (parsed.pathname === '/api/v1/memories') {
+        const scope = parsed.searchParams.get('scope');
+        const category = parsed.searchParams.get('category');
+        const tag = parsed.searchParams.get('tag');
+        const q = parsed.searchParams.get('q');
+        const items = allMemories.filter(
+          (m) =>
+            (!scope || m.scope === scope) &&
+            (!category || m.category === category) &&
+            (!tag || m.tags.includes(tag)) &&
+            (!q || m.title.toLowerCase().includes(q.toLowerCase())),
+        );
+        return jsonResponse({ items, total: items.length });
+      }
+      if (parsed.pathname.startsWith('/api/v1/memories/')) {
+        const id = parsed.pathname.split('/').pop();
+        const mem = allMemories.find((m) => m.id === id);
+        if (mem) {
+          return jsonResponse({
+            memory: mem,
+            revisions: [],
+            supersedes: [],
+            superseded_by_memory: null,
+          });
+        }
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderWithProviders(<WorkspacePage />);
+    expect(await screen.findByText('Global decision note')).toBeInTheDocument();
+    expect(screen.getByText('Project pitfall note')).toBeInTheDocument();
+
+    // Selecting a project scope narrows sidebar tags so unrelated global tags disappear,
+    // and displays a removable filter chip in the list header.
+    await user.click(screen.getByRole('button', { name: /acme-web/ }));
+    await waitFor(() => {
+      expect(screen.queryByText('#global-only')).not.toBeInTheDocument();
+    });
+    const sidebar = screen.getByLabelText('记忆分类与筛选');
+    expect(within(sidebar).getByRole('button', { name: /#proj-only/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('当前筛选条件')).toHaveTextContent('空间: acme-web');
+
+    // Clicking the scoped tag keeps the matching memory visible and adds a tag chip.
+    await user.click(within(sidebar).getByRole('button', { name: /#proj-only/ }));
+    expect(await screen.findByText('Project pitfall note')).toBeInTheDocument();
+    expect(screen.getByLabelText('当前筛选条件')).toHaveTextContent('#proj-only');
+
+    // Switching back to global clears the stale project tag so global memories show up.
+    await user.click(within(sidebar).getByRole('button', { name: /全局通用/ }));
+    expect(await screen.findByText('Global decision note')).toBeInTheDocument();
+    expect(screen.queryByText('没有匹配的记忆')).not.toBeInTheDocument();
+
+    // Open global memory detail, type an unrelated search, then click its #global-only tag:
+    // detail tag click resets stale scope/search and keeps the memory visible.
+    await user.click(screen.getByText('Global decision note'));
+    const detailArticle = await screen.findByRole('article');
+    await user.type(screen.getByLabelText('关键词筛选记忆'), 'unmatched-search');
+    await user.click(within(detailArticle).getByRole('button', { name: '#global-only' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('关键词筛选记忆')).toHaveValue('');
+      expect(
+        within(screen.getByRole('listbox', { name: '记忆条目' })).getByText('Global decision note'),
+      ).toBeInTheDocument();
+    });
+
+    // Removing the tag chip restores all memories.
+    await user.click(screen.getByRole('button', { name: '移除筛选 #global-only' }));
+    expect(await screen.findByText('Project pitfall note')).toBeInTheDocument();
   });
 });

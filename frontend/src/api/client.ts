@@ -32,6 +32,7 @@ import type {
   RevokeInviteResponse,
   RevokeTokenResponse,
   SimilarMemory,
+  TaxonomyParams,
   TaxonomyResponse,
   TokenRevealResponse,
   TokensListResponse,
@@ -296,8 +297,13 @@ export const api = {
     });
   },
 
-  getTaxonomy(signal?: AbortSignal): Promise<TaxonomyResponse> {
-    return apiFetch<TaxonomyResponse>('/api/v1/taxonomy', { signal });
+  getTaxonomy(signal?: AbortSignal, params?: TaxonomyParams): Promise<TaxonomyResponse> {
+    const qs = buildQuery({
+      scope: params?.scope,
+      category: params?.category,
+      status: params?.status && params.status !== 'active' ? params.status : undefined,
+    });
+    return apiFetch<TaxonomyResponse>(`/api/v1/taxonomy${qs}`, { signal });
   },
 
   listMemories(params: MemoriesListParams = {}, signal?: AbortSignal): Promise<MemoriesListResponse> {
