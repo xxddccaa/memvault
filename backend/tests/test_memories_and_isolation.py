@@ -1476,7 +1476,7 @@ async def test_shared_reembed_skips_memory_edited_during_embedding(app_factory) 
 
     app, embed = app_factory()
     async with LifespanManager(app):
-        alice, _ = await create_user_client(app, "cli_reembed_alice")
+        alice, alice_user = await create_user_client(app, "cli_reembed_alice")
         try:
             embed.failing = True
             created = (
@@ -1550,9 +1550,7 @@ async def test_shared_reembed_skips_memory_edited_during_embedding(app_factory) 
             async with get_session_factory()() as db:
                 web_res = await memory_service.reembed_user_memories(
                     db,
-                    user_id=created["id"] and (
-                        await db.execute(select(Memory.user_id).where(Memory.id == created["id"]))
-                    ).scalar_one(),
+                    user_id=alice_user["id"],
                     embed_client=embed,
                 )
                 assert web_res.processed == 0

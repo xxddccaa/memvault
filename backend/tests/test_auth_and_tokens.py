@@ -1258,7 +1258,7 @@ async def test_memory_insights_tracks_mcp_recalls_zero_hit_gaps_and_dormant_memo
     app, _ = app_factory()
     engine = create_async_engine(_get_test_database_url(), poolclass=NullPool)
     async with LifespanManager(app):
-        alice, _ = await create_user_client(app, "insights_alice")
+        alice, alice_user = await create_user_client(app, "insights_alice")
         bob, _ = await create_user_client(app, "insights_bob")
         try:
             m1 = (
@@ -1408,6 +1408,22 @@ async def test_memory_insights_tracks_mcp_recalls_zero_hit_gaps_and_dormant_memo
             assert bob_insights["top_recalled"] == []
             assert bob_insights["zero_hit_gaps"] == []
             assert bob_insights["dormant_memories"] == []
+
+            # Simulate legacy pre-upgrade audit rows containing unstripped Unicode whitespace
+            # (full-width space \u3000 / NBSP \u00a0) so SQL btrim compatibility is verified.
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO mcp_audit_logs "
+                        "(id, user_id, source, tool_name, scope, query_text, hit_count, "
+                        "latency_ms, status, created_at) VALUES "
+                        "('aud_leg_gap1', :uid, 'mcp', 'recall_memories', 'project:acme-web', "
+                        "'redis cluster failover\u3000', 0, 5, 'ok', NOW() - INTERVAL '1 minute'),"
+                        "('aud_leg_gap2', :uid, 'mcp', 'recall_memories', 'project:acme-web', "
+                        "'\u3000\u00a0', 0, 5, 'ok', NOW() - INTERVAL '1 minute')"
+                    ),
+                    {"uid": alice_user["id"]},
+                )
 
             # Filling the knowledge gap and getting a subsequent hit resolves the gap.
             gap_fill = await alice.post(

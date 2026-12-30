@@ -48,6 +48,11 @@ from app.services.embedding import EmbeddingClient, build_embedding_text
 
 DUPLICATE_SIMILARITY_THRESHOLD = 0.88
 RRF_K = 60
+# Python str.strip() Unicode whitespace set so SQL btrim matches legacy audit rows.
+_UNICODE_WHITESPACE = (
+    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 @dataclass(slots=True)
@@ -212,7 +217,7 @@ async def get_memory_insights(
         )
     ).scalars().all()
 
-    trimmed_q = func.btrim(McpAuditLog.query_text, " \t\r\n")
+    trimmed_q = func.btrim(McpAuditLog.query_text, _UNICODE_WHITESPACE)
     norm_q = func.lower(trimmed_q)
     last_miss_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count == 0)
     last_hit_at = func.max(McpAuditLog.created_at).filter(McpAuditLog.hit_count > 0)
